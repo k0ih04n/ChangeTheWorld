@@ -2,7 +2,7 @@
 
 Date: 2026-12-11. Burp Suite **Community Edition 2026.11.3-55239** (headless, from the installed Pro
 jar with Enter at the license prompt), bundled JRE 25, Montoya API 2026.7. Spike code:
-`spike/p0/` (throwaway, not part of the build). Re-run: `pwsh spike/p0/run-spike.ps1 -Out <dir>`.
+`spike/p0/` (throwaway, not part of the build). It was removed from the repository before BApp submission (its test extension exposes an unauthenticated control endpoint through the proxy); recover it with `git checkout d25dc77 -- spike` and re-run `pwsh spike/p0/run-spike.ps1 -Out <dir>`. Never load it into a Burp you use for real work.
 
 Method: a test extension (`SpikeExtension`) registers one `HttpHandler` whose behaviour is chosen per
 request by a header; a harness sends traffic through the Proxy listener (127.0.0.1:8080) to local

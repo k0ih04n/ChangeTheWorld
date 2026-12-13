@@ -93,6 +93,7 @@ final class WorkspaceBar extends JPanel {
     }
     if (!library.profiles().isEmpty()) popup.addSeparator();
     popup.add(MenuGroup.CREATE.style(item("Save current as…", this::saveAs)));
+    popup.add(item("Settings (library, storage, diagnostics)…", work::openSettings));
     String active = library.active();
     if (!active.isEmpty()) {
       popup.add(item("Update “" + active + "” from current settings", this::update));
@@ -130,6 +131,8 @@ final class WorkspaceBar extends JPanel {
       hint.setEnabled(false);
       burpMenu.add(hint);
     }
+    burpMenu.addSeparator();
+    burpMenu.add(item("Settings…", work::openSettings));
     try {
       menu = work.api.userInterface().menuBar().registerMenu(burpMenu);
     } catch (RuntimeException e) {

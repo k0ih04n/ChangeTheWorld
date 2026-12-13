@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.5.4 — 2026-12-13
+
+Changes from the BApp Store review.
+
+- Removed the `spike/p0` test extension from the repository; it exposed an unauthenticated control endpoint through the proxy and was never part of the build.
+- Settings (library import/export, storage, diagnostics) moved from a sub-tab to Burp's own Settings window (`registerSettingsPanel`); open them from **Workspace ▾ → Settings…** or the ChangeTheWorld menu.
+- The Mock tab no longer decodes the whole raw response every second: the raw editor is compared only for 10 s after an edit-like key or right-click.
+- README and submission text explain how the extension differs from Proxy Match and Replace.
+
 ## 0.5.3 — 2026-12-13
 
 - Renamed the extension to **ChangeTheWorld: Mock & Replay** (the name shown in Burp's Extensions list and the BApp Store); the tab and menus keep the short name ChangeTheWorld.

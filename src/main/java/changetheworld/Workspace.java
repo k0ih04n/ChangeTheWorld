@@ -145,11 +145,18 @@ public final class Workspace implements AutoCloseable {
                 tabs.addTab("Offline", collections);
                 tabs.setToolTipTextAt(2, "Record responses and replay them without the server.");
                 bar = new WorkspaceBar(this);
+                // Settings live in Burp's own Settings window (Extensions section), not in the tab.
                 SettingsPanel settings = new SettingsPanel(this, panel, bar::reload);
-                tabs.addTab("Settings", settings);
-                tabs.setToolTipTextAt(3, "Library import/export, storage, diagnostics and offline DNS.");
-                tabs.addChangeListener(e -> {
-                  if (tabs.getSelectedComponent() == settings) settings.refresh();
+                settings.addHierarchyListener(e -> {
+                  if ((e.getChangeFlags() & java.awt.event.HierarchyEvent.SHOWING_CHANGED) != 0
+                      && settings.isShowing()) settings.refresh();
+                });
+                api.userInterface().applyThemeToComponent(settings);
+                api.userInterface().registerSettingsPanel(new burp.api.montoya.ui.settings.SettingsPanel() {
+                  @Override public javax.swing.JComponent uiComponent() { return settings; }
+                  @Override public java.util.Set<String> keywords() {
+                    return java.util.Set.of("ChangeTheWorld", "mock", "replay", "offline", "workspace", "library");
+                  }
                 });
                 var root = tabRow(tabs, bar);
                 api.userInterface().applyThemeToComponent(root);
@@ -382,6 +389,15 @@ public final class Workspace implements AutoCloseable {
   private void record(Runnable task) {
     if (closed.get()) throw new RejectedExecutionException("unloaded");
     recorder.execute(task); // the task releases its byte budget itself, so it always runs
+  }
+
+  /** Opens Burp's Settings window, where the extension's settings panel is registered. */
+  void openSettings() {
+    try {
+      api.userInterface().openSettingsWindow();
+    } catch (RuntimeException e) {
+      diagnostics.message("Could not open Burp's Settings window", true);
+    }
   }
 
   public void onEdt(Runnable task) {

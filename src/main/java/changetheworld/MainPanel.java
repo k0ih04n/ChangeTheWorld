@@ -112,6 +112,9 @@ public final class MainPanel extends JPanel implements AutoCloseable {
   private boolean loading, dirty, pending;
   /** Raw editor text as last loaded, saved or synced; Burp's isModified() never resets on its own. */
   private String rawBaseline = "";
+  /** Last edit-like key or right-click in the raw editor (nanoTime); 0 = none since load. */
+  private long rawTouchedAt;
+  static final long RAW_CHECK_WINDOW_NANOS = 10_000_000_000L;
   private Rule.OverrideType shownType = Rule.OverrideType.INLINE_BODY;
   private long editRevision, diagnosticsVersion = -1;
 
@@ -820,6 +823,7 @@ public final class MainPanel extends JPanel implements AutoCloseable {
   }
 
   private void rawInteraction() {
+    rawTouchedAt = System.nanoTime();
     // Copy, select-all or a context menu are not edits: the 1 s poll compares real content.
     if (type.getSelectedItem() == Rule.OverrideType.RAW_HTTP_RESPONSE
         && validationError.isVisible()) clearValidationError();
@@ -829,6 +833,8 @@ public final class MainPanel extends JPanel implements AutoCloseable {
   private boolean rawDirty() {
     if (type.getSelectedItem() != Rule.OverrideType.RAW_HTTP_RESPONSE || !raw.isModified())
       return false;
+    // decoding up to 16 MiB every second is too costly: only shortly after an edit-like gesture
+    if (rawTouchedAt == 0 || System.nanoTime() - rawTouchedAt > RAW_CHECK_WINDOW_NANOS) return false;
     try {
       return !rawText().equals(rawBaseline);
     } catch (RuntimeException e) {

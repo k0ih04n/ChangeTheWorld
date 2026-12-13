@@ -67,7 +67,7 @@ class ShellPreviewTest {
           CollectionsPanel offline = new CollectionsPanel(work);
           tabs.addTab("Offline", offline);
           WorkspaceBar bar = new WorkspaceBar(work);
-          tabs.addTab("Settings", new SettingsPanel(work, mock, bar::reload));
+          new SettingsPanel(work, mock, bar::reload); // lives in Burp's Settings window, not a tab
           JComponent root = Workspace.tabRow(tabs, bar);
           JPanel frame = new JPanel(new BorderLayout());
           frame.add(root);

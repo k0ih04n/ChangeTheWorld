@@ -38,7 +38,7 @@ https://github.com/nquangit/ChangeTheWorld
 
 ### Version number
 
-0.5.3
+0.5.4
 
 ### Select additional compatible products and features
 
@@ -72,6 +72,20 @@ spoof action without contacting the server at all, and "Replace upstream respons
 body of the real response. Every decision is made once at request time; failures in upstream mode
 return the original response, failures in immediate mode return a local 502 and never fall back to
 the network.
+
+How it differs from Burp's built-in Proxy Match and Replace: Match and Replace edits strings or
+regex matches inside messages that still travel to and from the real server. ChangeTheWorld:
+
+- returns a complete, fabricated response without contacting the server at all (native spoof), so
+  slow, broken or offline back ends are bypassed;
+- serves the body of a local file, re-read on every request, so a script or page can be edited in
+  an IDE and reloaded in the browser;
+- matches with structured rules (host/port/method/path modes, query, header, cookie and body
+  conditions, Target scope) and explains every match with a rule tester;
+- routes matching requests to another environment (host, port, scheme, path), fixing Host,
+  Location, Content-Location and Set-Cookie on the way back;
+- records whole applications and replays them offline (strict or hybrid), with snapshots, diff and
+  shareable `.ctw.zip` bundles.
 
 ### Key features
 

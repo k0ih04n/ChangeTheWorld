@@ -1,10 +1,12 @@
-# ChangeTheWorld: Mock & Replay 0.5.3
+# ChangeTheWorld: Mock & Replay 0.5.4
 
 **English** · [Tiếng Việt](README.vi.md)
 
 A Java 21 Burp Suite extension for replacing **Proxy response bodies** with inline UTF-8 text, current local file bytes or a complete raw HTTP response. Built with **Maven** and Montoya **2026.7**.
 
 No local mock server, extra listening port, request tunneling or extra outbound request is used. Burp's SOCKS/upstream configuration is untouched. **Respond immediately suppresses a matching HTTP request and returns configured content using Montoya's native spoof action. Replace upstream response retains the original behavior and waits for upstream.** Repeater, Intruder, Scanner and extension-generated HTTP traffic are outside the handler's scope.
+
+**Not the same as Proxy Match and Replace.** Burp's Match and Replace edits text inside messages that still go to the real server. ChangeTheWorld returns complete responses without contacting the server, serves bodies from local files, matches with structured rules and conditions, routes requests to another environment, and records/replays whole applications offline.
 
 ## Build and install
 
@@ -14,7 +16,7 @@ Requirements: JDK 21+, Maven 3.9+, network access to Maven Central for the first
 mvn clean verify
 ```
 
-Load **`target/ChangeTheWorld-0.5.3.jar`** through **Extensions → Installed → Add → Java → Select file**. Use the shaded JAR, not `original-ChangeTheWorld-0.5.3.jar`. Montoya is a `provided` dependency and is excluded from the distributable. Gson and RSyntaxTextArea are bundled in private relocated packages; no separate editor installation is needed.
+Load **`target/ChangeTheWorld-0.5.4.jar`** through **Extensions → Installed → Add → Java → Select file**. Use the shaded JAR, not `original-ChangeTheWorld-0.5.4.jar`. Montoya is a `provided` dependency and is excluded from the distributable. Gson and RSyntaxTextArea are bundled in private relocated packages; no separate editor installation is needed.
 
 The starter used Gradle. It was deliberately migrated to Maven at the user's request; the original starter is preserved in the first Git commit.
 
@@ -65,7 +67,7 @@ Browser-to-Burp connectivity and HTTPS trust/handshake are still necessary. Mont
 
 ## Layout
 
-The ChangeTheWorld tab has four sub-tabs: **Mock**, **Router**, **Offline** and **Settings**. On the right of the tab row, three pills show the live state (`Mock on · Route uat · Offline Hybrid · shop`), next to the **Workspace ▾** chip. Each toolbar keeps only its main actions. Everything that acts on a row (edit, duplicate, enable, move, copy, delete, edit in IDE…) is in the row's **right-click menu**, with shortcuts: Enter edits, Delete removes, Ctrl+C copies, Alt+↑/↓ reorders. Confirmations appear briefly as small toasts near the pointer.
+The ChangeTheWorld tab has three sub-tabs: **Mock**, **Router** and **Offline**. Settings (library import/export, storage, diagnostics) are in Burp's own **Settings → Extensions** window; open them from **Workspace ▾ → Settings…** or the ChangeTheWorld menu. On the right of the tab row, three pills show the live state (`Mock on · Route uat · Offline Hybrid · shop`), next to the **Workspace ▾** chip. Each toolbar keeps only its main actions. Everything that acts on a row (edit, duplicate, enable, move, copy, delete, edit in IDE…) is in the row's **right-click menu**, with shortcuts: Enter edits, Delete removes, Ctrl+C copies, Alt+↑/↓ reorders. Confirmations appear briefly as small toasts near the pointer.
 
 ## Router — send traffic to another environment
 
@@ -118,7 +120,7 @@ The **Workspace ▾** chip at the right of the tab row saves the current combina
 Pick a workspace in the bar, or in Burp's top menu **ChangeTheWorld**, to switch every module at once. The next request uses the new settings; requests already in flight keep their decision. The right side of the bar always shows the live state, for example `Mock on · Route uat (Proxy, Repeater) · Offline Hybrid: shop`.
 
 - **Save current as…**, **Update** and **Delete** are in the chip's menu. Delete removes only the combination; rules, routes and recordings stay.
-- **Settings → Export library… / Import library…** move mock rules, router profiles and workspaces between projects as one JSON file. Recordings travel separately as `.ctw.zip` bundles from the Offline tab. Import checks every part before replacing anything, and keeps existing recordings.
+- **Settings (Burp Settings → Extensions) → Export library… / Import library…** move mock rules, router profiles and workspaces between projects as one JSON file. Recordings travel separately as `.ctw.zip` bundles from the Offline tab. Import checks every part before replacing anything, and keeps existing recordings.
 
 Everything is stored in the Burp project; nothing goes to global preferences.
 
