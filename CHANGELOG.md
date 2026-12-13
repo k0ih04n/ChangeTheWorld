@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.3 — 2026-12-13
+
+- Renamed the extension to **ChangeTheWorld: Mock & Replay** (the name shown in Burp's Extensions list and the BApp Store); the tab and menus keep the short name ChangeTheWorld.
+
 ## 0.5.2 — 2026-12-13
 
 BApp Store hardening.

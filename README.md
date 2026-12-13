@@ -1,4 +1,4 @@
-# ChangeTheWorld 0.5.2
+# ChangeTheWorld: Mock & Replay 0.5.3
 
 **English** · [Tiếng Việt](README.vi.md)
 
@@ -14,7 +14,7 @@ Requirements: JDK 21+, Maven 3.9+, network access to Maven Central for the first
 mvn clean verify
 ```
 
-Load **`target/ChangeTheWorld-0.5.2.jar`** through **Extensions → Installed → Add → Java → Select file**. Use the shaded JAR, not `original-ChangeTheWorld-0.5.2.jar`. Montoya is a `provided` dependency and is excluded from the distributable. Gson and RSyntaxTextArea are bundled in private relocated packages; no separate editor installation is needed.
+Load **`target/ChangeTheWorld-0.5.3.jar`** through **Extensions → Installed → Add → Java → Select file**. Use the shaded JAR, not `original-ChangeTheWorld-0.5.3.jar`. Montoya is a `provided` dependency and is excluded from the distributable. Gson and RSyntaxTextArea are bundled in private relocated packages; no separate editor installation is needed.
 
 The starter used Gradle. It was deliberately migrated to Maven at the user's request; the original starter is preserved in the first Git commit.
 

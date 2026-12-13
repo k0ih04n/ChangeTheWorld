@@ -6,7 +6,7 @@ import changetheworld.*;
 public class Extension implements BurpExtension {
   @Override
   public void initialize(MontoyaApi api) {
-    api.extension().setName("ChangeTheWorld");
+    api.extension().setName("ChangeTheWorld: Mock & Replay"); // BApp Store / Extensions list name; tab and menus stay short
     try {
       OverrideHttpHandler.verifySpoofSupport();
     } catch (RuntimeException | LinkageError e) {

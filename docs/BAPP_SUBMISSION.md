@@ -26,7 +26,7 @@ bapps@portswigger.net. Updates later go through a pull request against PortSwigg
 Title:
 
 ```
-ChangeTheWorld
+ChangeTheWorld: Mock & Replay
 ```
 
 Body:
@@ -38,7 +38,7 @@ https://github.com/nquangit/ChangeTheWorld
 
 ### Version number
 
-0.5.2
+0.5.3
 
 ### Select additional compatible products and features
 
@@ -64,7 +64,7 @@ _No response_
 
 ### Extension overview
 
-ChangeTheWorld replaces Proxy responses with inline text, local file bytes or a complete raw HTTP
+ChangeTheWorld: Mock & Replay replaces Proxy responses with inline text, local file bytes or a complete raw HTTP
 response, routes requests to another environment, and records/replays an application offline.
 Unlike mock tools that forward traffic to a local mock server, it opens no listener and makes no
 extra outbound request: "Respond immediately" rules return the response through Montoya's native
