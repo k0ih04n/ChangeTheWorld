@@ -90,7 +90,7 @@ the network.
 ### Usage instructions
 
 1. Open the ChangeTheWorld tab and add a rule (or right-click a request → ChangeTheWorld →
-   Create rule).
+   Create Override).
 2. Set the match (host, path, methods…) and choose the replacement: inline body, local file or raw
    HTTP response.
 3. Choose execution: Replace upstream response (default) or Respond immediately.
