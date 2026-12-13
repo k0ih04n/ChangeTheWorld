@@ -9,7 +9,7 @@ final class RuleTestResults {
   private RuleTestResults() {}
 
   static JDialog show(Component parent, List<RuleEngine.Explanation> explanations) {
-    JDialog dialog = new JDialog();
+    JDialog dialog = new JDialog(SwingUtilities.getWindowAncestor(parent)); // owned by the Burp frame
     dialog.setTitle("ChangeTheWorld rule test");
     dialog.setModalityType(Dialog.ModalityType.MODELESS);
     dialog.setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);

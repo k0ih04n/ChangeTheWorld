@@ -516,11 +516,10 @@ final class CollectionsPanel extends JPanel {
     String needle = contains.trim().toLowerCase(Locale.ROOT);
     work.background(() -> {
       List<HttpRequestResponse> items = new ArrayList<>();
-      for (var item : work.api.proxy().history()) {
-        if (item.originalResponse() == null) continue;
-        if (!needle.isEmpty()
-            && !item.finalRequest().httpService().host().toLowerCase(Locale.ROOT).contains(needle))
-          continue;
+      // filter inside Burp so a huge project never materializes the whole history list
+      for (var item : work.api.proxy().history(i -> i.originalResponse() != null
+          && (needle.isEmpty()
+              || i.finalRequest().httpService().host().toLowerCase(Locale.ROOT).contains(needle)))) {
         items.add(HttpRequestResponse.httpRequestResponse(item.finalRequest(), item.originalResponse()));
       }
       work.onEdt(() -> {

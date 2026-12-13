@@ -203,3 +203,8 @@ Tests run without Burp. They exercise matching, file updates/binary/unreadable c
 - [Automated test results](docs/TEST_RESULTS.md)
 - [Manual integration checklist — pending](docs/MANUAL_TESTS.md)
 - [Changelog](CHANGELOG.md)
+- [BApp Store submission](docs/BAPP_SUBMISSION.md)
+
+## License
+
+[MIT](LICENSE)

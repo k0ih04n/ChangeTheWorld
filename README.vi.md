@@ -160,3 +160,8 @@ Test chạy không cần Burp, nhưng không chứng minh được tương thíc
 - [Kết quả test tự động](docs/TEST_RESULTS.md)
 - [Checklist kiểm thử thủ công (chưa chạy)](docs/MANUAL_TESTS.md)
 - [Changelog](CHANGELOG.md)
+- [Hồ sơ submit BApp Store](docs/BAPP_SUBMISSION.md)
+
+## Giấy phép
+
+[MIT](LICENSE)
