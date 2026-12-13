@@ -34,6 +34,9 @@ final class ReplayImport {
     }
     HttpService service = item.httpService() != null ? item.httpService() : item.request().httpService();
     if (service == null) return null;
+    // skipped like a missing response: never copy a body over 32 MiB (the store refuses such responses)
+    if (item.response().body().length() > ReplayStore.MAX_RESPONSE
+        || item.request().body().length() > ReplayStore.MAX_RESPONSE) return null;
     return new Replay.Draft(
         item.request().method(),
         service.secure() ? "https" : "http",
@@ -120,9 +123,10 @@ final class ReplayImport {
       if (port < 1 || port > 65535) return null;
     }
     if (host.startsWith("[") && host.endsWith("]")) host = host.substring(1, host.length() - 1);
-    if (host.isEmpty()) return null;
+    // HAR files come from other people: keep host and method to plain token characters
+    if (!host.matches("[A-Za-z0-9._:-]{1,253}")) return null;
     String method = string(request, "method");
-    if (method.isBlank()) return null;
+    if (!method.matches("[A-Za-z]{1,20}")) return null;
     JsonObject postData = object(request, "postData");
     byte[] requestBody = postData == null ? new byte[0] : string(postData, "text").getBytes(StandardCharsets.UTF_8);
     return new Replay.Draft(method, scheme, host.toLowerCase(Locale.ROOT), port, path, requestBody,

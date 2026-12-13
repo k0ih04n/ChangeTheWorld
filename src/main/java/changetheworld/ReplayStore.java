@@ -47,12 +47,13 @@ final class ReplayStore {
   private final PersistedObject data;
   private final PersistedObject blobs;
   private final long quota;
-  private final Map<String, Coll> collections = new HashMap<>();
+  // concurrent so the UI can list names without waiting for the lock; writes stay synchronized
+  private final Map<String, Coll> collections = new java.util.concurrent.ConcurrentHashMap<>();
   private final Map<String, Snap> snaps = new HashMap<>();
   private final Map<String, Integer> refs = new HashMap<>();
   private final Map<String, Long> blobSizes = new HashMap<>();
   private final LinkedHashMap<String, byte[]> cache = new LinkedHashMap<>(16, 0.75f, true);
-  private long used;
+  private volatile long used; // written under the lock, read lock-free by the UI
   private long cached;
   private long lastSnapshot;
 
@@ -112,10 +113,15 @@ final class ReplayStore {
     }
   }
 
-  synchronized List<String> collections() {
+  List<String> collections() {
     List<String> names = new ArrayList<>(collections.keySet());
     names.sort(String.CASE_INSENSITIVE_ORDER);
     return names;
+  }
+
+  /** Check-and-create under one lock: recording and imports may both create the same name. */
+  synchronized void createIfAbsent(String name) {
+    if (!collections.containsKey(name == null ? "" : name.trim())) create(name);
   }
 
   synchronized void create(String name) {
@@ -336,7 +342,7 @@ final class ReplayStore {
     return raw;
   }
 
-  synchronized long usedBytes() {
+  long usedBytes() {
     return used;
   }
 
@@ -372,11 +378,13 @@ final class ReplayStore {
 
   private String checkNew(String name) {
     String n = name == null ? "" : name.trim();
-    if (!validName(n)) throw new IllegalArgumentException("Collection name must be 1-64 characters");
+    // new names (typed or from an imported bundle): no markup or control characters either
+    if (!validName(n) || !n.matches("[^<>\\p{Cntrl}]+")) throw new IllegalArgumentException("Collection name must be 1-64 characters, without < > or control characters");
     if (collections.containsKey(n)) throw new IllegalArgumentException("Collection exists: " + n);
     return n;
   }
 
+  /** Load-time check: kept as loose as before, a stricter one would drop existing collections. */
   private static boolean validName(String n) {
     return !n.isEmpty() && n.length() <= 64 && n.equals(n.trim());
   }

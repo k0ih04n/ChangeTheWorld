@@ -82,6 +82,12 @@ final class ReplayBundle {
    * Exchanges whose response entry is missing are skipped. Returns how many were added.
    */
   static int importInto(ReplayStore store, String collection, Path zip) throws IOException {
+    return importInto(store, collection, zip, () -> false);
+  }
+
+  /** {@code stop} is polled per exchange so an unload ends a long import. */
+  static int importInto(ReplayStore store, String collection, Path zip,
+      java.util.function.BooleanSupplier stop) throws IOException {
     try (ZipFile zf = new ZipFile(zip.toFile())) {
       int entries = 0;
       for (Enumeration<? extends ZipEntry> it = zf.entries(); it.hasMoreElements(); ) {
@@ -109,9 +115,10 @@ final class ReplayBundle {
       } catch (RuntimeException e) {
         throw new IllegalArgumentException("Bad bundle manifest: " + e.getMessage(), e);
       }
-      if (!store.collections().contains(collection)) store.create(collection);
+      store.createIfAbsent(collection);
       int added = 0;
       for (Replay.Exchange x : exchanges) {
+        if (stop.getAsBoolean()) break;
         ZipEntry r = zf.getEntry("responses/" + x.responseHash());
         if (r == null || !RESPONSE.matcher(r.getName()).matches()) continue;
         try {

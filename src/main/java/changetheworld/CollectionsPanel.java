@@ -3,6 +3,7 @@ package changetheworld;
 import burp.api.montoya.core.ToolType;
 import burp.api.montoya.http.message.HttpRequestResponse;
 import changetheworld.ui.EmptyHint;
+import changetheworld.ui.UiTheme;
 import changetheworld.ui.MenuGroup;
 import changetheworld.ui.RowActions;
 import changetheworld.ui.StyledButton;
@@ -30,7 +31,7 @@ final class CollectionsPanel extends JPanel {
   private final Replayer replayer;
   final Map<Replay.Mode, JToggleButton> modes = new EnumMap<>(Replay.Mode.class);
   private String collectionName = "Default";
-  final JButton collection = new JButton();
+  final JButton collection = UiTheme.noHtml(new JButton()); // shows the configured collection name
   final JButton goOffline = StyledButton.success("Go offline");
   final JButton backOnline = StyledButton.danger("Back online");
   private final JCheckBox proxy = new JCheckBox("Proxy"), repeater = new JCheckBox("Repeater");
@@ -49,8 +50,8 @@ final class CollectionsPanel extends JPanel {
   private final DefaultListModel<String> missing = new DefaultListModel<>();
   final JToggleButton missingHeader = new JToggleButton();
   private final JScrollPane missingView;
-  final JLabel summary = new JLabel(" ");
-  private final JLabel usageText = new JLabel(" ");
+  final JLabel summary = UiTheme.noHtml(new JLabel(" "));
+  private final JLabel usageText = UiTheme.noHtml(new JLabel(" "));
   private final JProgressBar usageBar = new JProgressBar(0, 1000);
   final javax.swing.Timer refresh;
   private long seen = -1;
@@ -125,6 +126,7 @@ final class CollectionsPanel extends JPanel {
     add(north, BorderLayout.NORTH);
 
     // Exchanges table.
+    UiTheme.noHtml(table);
     TableRowSorter<ExchangeModel> sorter = new TableRowSorter<>(model);
     table.setRowSorter(sorter);
     table.setSelectionMode(ListSelectionModel.MULTIPLE_INTERVAL_SELECTION);
@@ -157,7 +159,7 @@ final class CollectionsPanel extends JPanel {
     add(EmptyHint.wrap(table, EMPTY_HINT), BorderLayout.CENTER);
 
     // Collapsible Missing strip + footer.
-    JList<String> missingList = new JList<>(missing);
+    JList<String> missingList = UiTheme.noHtml(new JList<>(missing));
     missingList.setFont(new Font(Font.MONOSPACED, Font.PLAIN, missingList.getFont().getSize()));
     missingList.setVisibleRowCount(5);
     RowActions missingActions = RowActions.on(missingList)
@@ -211,6 +213,18 @@ final class CollectionsPanel extends JPanel {
 
   void close() {
     refresh.stop();
+    for (Window w : List.copyOf(dialogs)) w.dispose(); // modeless dialogs must not outlive an unload
+  }
+
+  private final List<Window> dialogs = new ArrayList<>();
+
+  private JDialog tracked(JDialog dialog) {
+    dialog.setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE); // else windowClosed never fires
+    dialogs.add(dialog);
+    dialog.addWindowListener(new java.awt.event.WindowAdapter() {
+      @Override public void windowClosed(java.awt.event.WindowEvent e) { dialogs.remove(dialog); }
+    });
+    return dialog;
   }
 
   private static JMenuItem menuItem(String text, Runnable action) {
@@ -263,7 +277,9 @@ final class CollectionsPanel extends JPanel {
     JPopupMenu menu = MenuGroup.popup(entries);
     int at = 0;
     for (String name : names) {
-      JRadioButtonMenuItem item = new JRadioButtonMenuItem(name, name.equals(collectionName));
+      JRadioButtonMenuItem item = UiTheme.noHtml(new JRadioButtonMenuItem());
+      item.setText(name);
+      item.setSelected(name.equals(collectionName));
       item.addActionListener(e -> selectCollection(name));
       menu.insert(item, at++);
     }
@@ -373,9 +389,8 @@ final class CollectionsPanel extends JPanel {
     if (version == seen) return;
     seen = version;
     ReplayStore store = replayer.store();
-    String name = replayer.config().collection();
-    model.rows = store == null || !store.collections().contains(name)
-        ? List.of() : new ArrayList<>(store.exchanges(name));
+    // the replayer's index, not the store: an import or snapshot can hold the store lock for long
+    model.rows = new ArrayList<>(replayer.exchanges());
     model.fireTableDataChanged();
     missing.clear();
     for (Replayer.Missing m : replayer.missing())
@@ -485,9 +500,10 @@ final class CollectionsPanel extends JPanel {
     work.background(() -> {
       int added = 0, skipped = 0;
       String error = null;
-      if (!store.collections().contains(name)) store.create(name);
+      store.createIfAbsent(name);
       autoSnapshot(store, name, "Before import");
       for (HttpRequestResponse item : items) {
+        if (work.isClosed()) return; // unloaded mid-import: stop writing to project data
         try {
           Replay.Draft draft = ReplayImport.fromTraffic(item, source);
           if (draft == null) skipped++;
@@ -516,10 +532,16 @@ final class CollectionsPanel extends JPanel {
     String needle = contains.trim().toLowerCase(Locale.ROOT);
     work.background(() -> {
       List<HttpRequestResponse> items = new ArrayList<>();
-      // filter inside Burp so a huge project never materializes the whole history list
-      for (var item : work.api.proxy().history(i -> i.originalResponse() != null
-          && (needle.isEmpty()
-              || i.finalRequest().httpService().host().toLowerCase(Locale.ROOT).contains(needle)))) {
+      int[] taken = {0};
+      // filtered inside Burp and capped like a HAR import, so a huge project is never listed whole
+      for (var item : work.api.proxy().history(i -> {
+        if (taken[0] >= ReplayImport.MAX_HAR_ENTRIES || i.originalResponse() == null) return false;
+        if (!needle.isEmpty()
+            && !i.finalRequest().httpService().host().toLowerCase(Locale.ROOT).contains(needle))
+          return false;
+        taken[0]++;
+        return true;
+      })) {
         items.add(HttpRequestResponse.httpRequestResponse(item.finalRequest(), item.originalResponse()));
       }
       work.onEdt(() -> {
@@ -527,7 +549,8 @@ final class CollectionsPanel extends JPanel {
           toast("No Proxy history items with a response match");
           return;
         }
-        if (JOptionPane.showConfirmDialog(this, "Add " + items.size() + " items to collection "
+        String cap = items.size() >= ReplayImport.MAX_HAR_ENTRIES ? " (first " + items.size() + " only)" : "";
+        if (JOptionPane.showConfirmDialog(this, "Add " + items.size() + " items" + cap + " to collection "
                 + replayer.config().collection() + "? Repeated URLs keep the newest response.",
                 "Import from Proxy history", JOptionPane.OK_CANCEL_OPTION) == JOptionPane.OK_OPTION)
           add(items, "history");
@@ -551,12 +574,13 @@ final class CollectionsPanel extends JPanel {
         work.onEdt(() -> fail("HAR not imported: " + e.getMessage()));
         return;
       }
-      if (!store.collections().contains(name)) store.create(name);
+      store.createIfAbsent(name);
       autoSnapshot(store, name, "Before HAR import");
       int added = 0;
       String error = null;
       for (Replay.Draft draft : drafts)
         try {
+          if (work.isClosed()) return; // unloaded mid-import: stop writing to project data
           store.add(name, draft);
           added++;
         } catch (Replay.QuotaExceeded e) {
@@ -648,9 +672,22 @@ final class CollectionsPanel extends JPanel {
         if (raw == null) throw new java.io.IOException("recording data missing");
         java.nio.file.Path file = edits.open(name, e, raw);
         boolean opened = false;
-        if (Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.OPEN))
+        if (Desktop.isDesktopSupported())
           try {
-            Desktop.getDesktop().open(file.toFile());
+            // EDIT asks for an editor; OPEN is only a fallback (the extension is inert either way)
+            Desktop desktop = Desktop.getDesktop();
+            boolean edited = false;
+            if (desktop.isSupported(Desktop.Action.EDIT))
+              try {
+                desktop.edit(file.toFile());
+                edited = true;
+              } catch (java.io.IOException noEditVerb) {
+                // Windows: .json/.css often register only "open"
+              }
+            if (!edited) {
+              if (!desktop.isSupported(Desktop.Action.OPEN)) throw new java.io.IOException("no desktop action");
+              desktop.open(file.toFile());
+            }
             opened = true;
           } catch (java.io.IOException | RuntimeException ignored) {
             // No associated application: the path is shown instead.
@@ -761,7 +798,8 @@ final class CollectionsPanel extends JPanel {
     DefaultListModel<Replay.Snapshot> list = new DefaultListModel<>();
     JList<Replay.Snapshot> view = EmptyHint.list(list, "No snapshots yet");
     view.setCellRenderer((l, snap, i, selected, focus) -> {
-      JLabel label = new JLabel(describe(snap));
+      JLabel label = UiTheme.noHtml(new JLabel()); // snapshot names can come from an imported bundle
+      label.setText(describe(snap));
       label.setOpaque(true);
       label.setBackground(selected ? l.getSelectionBackground() : l.getBackground());
       label.setForeground(selected ? l.getSelectionForeground() : l.getForeground());
@@ -774,7 +812,7 @@ final class CollectionsPanel extends JPanel {
         snaps.forEach(list::addElement);
       });
     });
-    JDialog dialog = new JDialog(SwingUtilities.getWindowAncestor(this), "Snapshots of " + name);
+    JDialog dialog = tracked(new JDialog(SwingUtilities.getWindowAncestor(this), "Snapshots of " + name));
     Runnable take = () -> {
       String label = ask("Snapshot name", "v" + (list.size() + 1));
       if (label != null) work.background(() -> {
@@ -868,6 +906,7 @@ final class CollectionsPanel extends JPanel {
     JTable diff = new JTable(rows, columns) {
       @Override public boolean isCellEditable(int r, int c) { return false; }
     };
+    UiTheme.noHtml(diff);
     diff.setAutoCreateRowSorter(true);
     RowActions.on(diff).edit("Open in Comparer", () -> {
       Replay.Change c = changes.get(diff.convertRowIndexToModel(diff.getSelectedRow()));
@@ -878,8 +917,8 @@ final class CollectionsPanel extends JPanel {
       }
       sendToComparer(store, c.left(), c.right());
     }).install();
-    JDialog dialog = new JDialog(SwingUtilities.getWindowAncestor(this),
-        "Compare " + leftName + " → " + rightName + ": " + changes.size() + " differences");
+    JDialog dialog = tracked(new JDialog(SwingUtilities.getWindowAncestor(this),
+        "Compare " + leftName + " → " + rightName + ": " + changes.size() + " differences"));
     dialog.add(new JLabel(" Double-click a changed row to open both responses in Burp Comparer"),
         BorderLayout.NORTH);
     dialog.add(EmptyHint.wrap(diff, "No differences"), BorderLayout.CENTER);
@@ -931,7 +970,7 @@ final class CollectionsPanel extends JPanel {
     work.background(() -> {
       try {
         autoSnapshot(store, name, "Before bundle import");
-        int n = ReplayBundle.importInto(store, name, file);
+        int n = ReplayBundle.importInto(store, name, file, work::isClosed);
         changed("Imported " + n + " recordings into " + name);
       } catch (Exception e) {
         work.onEdt(() -> fail("Import failed: " + e.getMessage()));

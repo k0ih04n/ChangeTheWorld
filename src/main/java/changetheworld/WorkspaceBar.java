@@ -82,7 +82,10 @@ final class WorkspaceBar extends JPanel {
     JPopupMenu popup = new JPopupMenu();
     ButtonGroup group = new ButtonGroup();
     for (Profiles.Profile p : library.profiles()) {
-      JRadioButtonMenuItem item = new JRadioButtonMenuItem(p.name(), p.name().equals(library.active()));
+      // profile names can come from an imported library file
+      JRadioButtonMenuItem item = UiTheme.noHtml(new JRadioButtonMenuItem());
+      item.setText(p.name());
+      item.setSelected(p.name().equals(library.active()));
       item.setToolTipText(p.summary());
       item.addActionListener(e -> switchTo(p.name()));
       group.add(item);
@@ -113,7 +116,10 @@ final class WorkspaceBar extends JPanel {
     JMenu burpMenu = new JMenu("ChangeTheWorld");
     ButtonGroup group = new ButtonGroup();
     for (Profiles.Profile p : library.profiles()) {
-      JRadioButtonMenuItem item = new JRadioButtonMenuItem(p.name(), p.name().equals(library.active()));
+      // profile names can come from an imported library file
+      JRadioButtonMenuItem item = UiTheme.noHtml(new JRadioButtonMenuItem());
+      item.setText(p.name());
+      item.setSelected(p.name().equals(library.active()));
       item.setToolTipText(p.summary());
       item.addActionListener(e -> switchTo(p.name()));
       group.add(item);

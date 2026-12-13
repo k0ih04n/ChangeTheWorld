@@ -29,6 +29,22 @@ public final class Workspace implements AutoCloseable {
             t.setDaemon(true);
             return t;
           });
+  /**
+   * Recording has its own worker so bursts never reject the user's actions. Its backlog is bounded
+   * in bytes by {@link Replayer#MAX_QUEUED_BYTES}, so the queue itself needs no count limit.
+   */
+  private final ThreadPoolExecutor recorder =
+      new ThreadPoolExecutor(
+          1,
+          1,
+          0,
+          TimeUnit.MILLISECONDS,
+          new java.util.concurrent.LinkedBlockingQueue<>(),
+          r -> {
+            Thread t = new Thread(r, "ChangeTheWorld-record");
+            t.setDaemon(true);
+            return t;
+          });
   private final AtomicBoolean closed = new AtomicBoolean();
   private final AtomicBoolean saveRequested = new AtomicBoolean();
   private final AtomicBoolean routerSaveRequested = new AtomicBoolean();
@@ -67,7 +83,7 @@ public final class Workspace implements AutoCloseable {
       } catch (RuntimeException e) {
         diagnostics.message("Offline collections could not be loaded; replay disabled.", true);
       }
-    replayer = new Replayer(replayStore, this::background, inScope);
+    replayer = new Replayer(replayStore, this::record, inScope);
   }
 
   public ProjectStore store() {
@@ -363,6 +379,11 @@ public final class Workspace implements AutoCloseable {
     }
   }
 
+  private void record(Runnable task) {
+    if (closed.get()) throw new RejectedExecutionException("unloaded");
+    recorder.execute(task); // the task releases its byte budget itself, so it always runs
+  }
+
   public void onEdt(Runnable task) {
     SwingUtilities.invokeLater(
         () -> {
@@ -390,6 +411,8 @@ public final class Workspace implements AutoCloseable {
       // Unloading must not fail because the index could not be rebuilt.
     }
     io.getQueue().clear();
+    recorder.getQueue().clear();
+    recorder.shutdown();
     // Flush the latest explicit save instead of losing queued settings during a reload.
     if ((saveRequested.get() || routerSaveRequested.get()) && store != null)
       io.execute(
@@ -406,8 +429,11 @@ public final class Workspace implements AutoCloseable {
     if (!SwingUtilities.isEventDispatchThread()) {
       try {
         if (!io.awaitTermination(2, TimeUnit.SECONDS)) io.shutdownNow();
+        // a recording already running finishes its store write before Burp drops the project API
+        if (!recorder.awaitTermination(2, TimeUnit.SECONDS)) recorder.shutdownNow();
       } catch (InterruptedException e) {
         io.shutdownNow();
+        recorder.shutdownNow();
         Thread.currentThread().interrupt();
       }
     }

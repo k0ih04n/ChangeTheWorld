@@ -109,6 +109,7 @@ class ReplayHandlerTest {
     ByteArray raw = mock(ByteArray.class);
     when(raw.getBytes()).thenReturn("HTTP/1.1 200 OK\r\n\r\n".getBytes(StandardCharsets.ISO_8859_1));
     when(response.toByteArray()).thenReturn(raw);
+    when(response.body()).thenReturn(raw);
     handler.handleHttpResponseReceived(response);
     handler.handleHttpResponseReceived(response);
     verify(replayer, times(1)).record(any(), any(), any(), any());

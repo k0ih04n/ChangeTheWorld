@@ -33,7 +33,7 @@ class ReplayEditsTest {
 
     ReplayEdits edits = new ReplayEdits(dir);
     Path file = edits.open("shop", exchange("/static/app?v=2", "application/javascript"), raw);
-    assertEquals("shop.test-01234567-app.js", file.getFileName().toString());
+    assertEquals("shop.test-01234567-app.txt", file.getFileName().toString());
     assertEquals("var a=1;", Files.readString(file));
     assertTrue(edits.poll().isEmpty());
 
@@ -55,5 +55,11 @@ class ReplayEditsTest {
   void fileNamesAreSafe() {
     assertEquals("shop.test-01234567-index.json", ReplayEdits.fileName(exchange("/", "application/json; charset=utf-8")));
     assertEquals("shop.test-01234567-b_20c.bin", ReplayEdits.fileName(exchange("/a/b%20c", "")));
+    // a hostile server must not choose an executable or script extension
+    assertEquals("shop.test-01234567-x.hta.bin", ReplayEdits.fileName(exchange("/x.hta", "")));
+    assertEquals("shop.test-01234567-run.bat.txt", ReplayEdits.fileName(exchange("/run.bat", "text/plain")));
+    assertEquals("shop.test-01234567-app.txt", ReplayEdits.fileName(exchange("/app", "application/javascript")));
+    assertEquals("shop.test-01234567-p.svg.txt", ReplayEdits.fileName(exchange("/p.svg", "image/svg+xml")));
+    assertEquals("shop.test-01234567-data.json", ReplayEdits.fileName(exchange("/data.json", "application/json")));
   }
 }

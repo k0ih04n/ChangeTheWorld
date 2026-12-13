@@ -38,12 +38,12 @@ https://github.com/nquangit/ChangeTheWorld
 
 ### Version number
 
-0.5.1
+0.5.2
 
 ### Select additional compatible products and features
 
-- [x] Burp Suite Community Edition
-- [ ] Burp Suite DAST
+- [x] Community
+- [ ] DAST
 - [ ] Burp AI
 
 ### Author display name

@@ -82,6 +82,11 @@ final class ReplayEdits {
     if (w != null) watches.put(file, new Watch(w.collection, newExchangeId, file, w.head, w.modified));
   }
 
+  /**
+   * The server controls path and Content-Type, and the file is handed to the OS "open" action, so
+   * the final extension always comes from a short allowlist of inert data types: never from the URL
+   * (an .hta/.bat/.js there would run) and never .js/.html/.svg (script host or browser).
+   */
   static String fileName(Replay.Exchange e) {
     String path = e.path();
     int q = path.indexOf('?');
@@ -89,7 +94,8 @@ final class ReplayEdits {
     String last = path.substring(path.lastIndexOf('/') + 1).replaceAll("[^A-Za-z0-9._-]", "_");
     if (last.isEmpty()) last = "index";
     if (last.length() > 80) last = last.substring(0, 80);
-    if (!last.contains(".")) last += extension(e.contentType());
+    String ext = extension(e.contentType());
+    if (!last.toLowerCase(Locale.ROOT).endsWith(ext)) last += ext;
     String host = e.host().replaceAll("[^A-Za-z0-9.-]", "_");
     return host + "-" + e.id().substring(0, Math.min(8, e.id().length())) + "-" + last;
   }
@@ -97,12 +103,10 @@ final class ReplayEdits {
   static String extension(String contentType) {
     String type = contentType.toLowerCase(Locale.ROOT);
     if (type.contains("json")) return ".json";
-    if (type.contains("javascript") || type.contains("ecmascript")) return ".js";
-    if (type.contains("html")) return ".html";
     if (type.contains("css")) return ".css";
-    if (type.contains("xml")) return ".xml";
-    if (type.contains("svg")) return ".svg";
-    return type.startsWith("text/") ? ".txt" : ".bin";
+    boolean text = type.startsWith("text/") || type.contains("javascript")
+        || type.contains("ecmascript") || type.contains("xml") || type.contains("html");
+    return text ? ".txt" : ".bin";
   }
 
   private static int indexOfBlankLine(byte[] data) {

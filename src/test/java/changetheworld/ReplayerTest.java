@@ -117,6 +117,22 @@ class ReplayerTest {
   }
 
   @Test
+  void recordingBacklogIsBoundedInBytes() {
+    use(Replay.Mode.HYBRID);
+    var logging = mock(burp.api.montoya.logging.Logging.class);
+    Diagnostics diagnostics = new Diagnostics(logging);
+    byte[] big = new byte[(int) (Replayer.MAX_QUEUED_BYTES / 2 + 1)];
+    replayer.record(get("/a"), new byte[0], big, diagnostics);
+    replayer.record(get("/b"), new byte[0], big, diagnostics); // would exceed the backlog: dropped
+    assertEquals(1, queued.size());
+    queued.removeFirst().run(); // releases its budget (store refuses it: quota), so the next fits
+    replayer.record(get("/c"), new byte[0], new byte[10], diagnostics);
+    assertEquals(1, queued.size());
+    queued.removeFirst().run();
+    verify(logging).logToError(contains("1 responses not recorded"));
+  }
+
+  @Test
   void chunkedRecordingsAreServedWithContentLength() {
     byte[] raw = ("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nX-A: 1\r\n\r\n"
         + "3\r\nabc\r\n2;ext=1\r\nde\r\n0\r\n\r\n").getBytes(StandardCharsets.ISO_8859_1);

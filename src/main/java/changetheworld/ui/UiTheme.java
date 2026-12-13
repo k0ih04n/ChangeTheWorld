@@ -55,4 +55,25 @@ public final class UiTheme {
     }
 
     private static int clamp(int v) { return Math.max(0, Math.min(255, v)); }
+
+    /**
+     * Traffic and imported text must never reach Swing's HTML renderer: an {@code <img src>} there
+     * would be fetched by Swing itself, outside Burp's proxy. Set before any text.
+     */
+    public static <T extends javax.swing.JComponent> T noHtml(T c) {
+        c.putClientProperty("html.disable", Boolean.TRUE);
+        return c;
+    }
+
+    /** Plain-text default cell renderers for a table showing traffic data. */
+    public static javax.swing.JTable noHtml(javax.swing.JTable table) {
+        table.setDefaultRenderer(Object.class, noHtml(new javax.swing.table.DefaultTableCellRenderer()));
+        return table;
+    }
+
+    /** Plain-text cell renderer for a list showing traffic data. */
+    public static <E> javax.swing.JList<E> noHtml(javax.swing.JList<E> list) {
+        list.setCellRenderer(noHtml(new javax.swing.DefaultListCellRenderer()));
+        return list;
+    }
 }

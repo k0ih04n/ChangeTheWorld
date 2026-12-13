@@ -112,6 +112,11 @@ class ReplayImportTest {
     when(item.hasResponse()).thenReturn(true);
     when(item.response()).thenReturn(response);
     when(response.toByteArray()).thenReturn(rawResp);
+    when(response.body()).thenReturn(rawResp);
+    when(rawResp.length()).thenReturn(ReplayStore.MAX_RESPONSE + 1);
+    assertNull(ReplayImport.fromTraffic(item, "history")); // oversized: skipped before any copy
+    verify(rawResp, never()).getBytes();
+    when(rawResp.length()).thenReturn(0);
     byte[] bytes = "HTTP/1.1 204 No Content\r\n\r\n".getBytes(StandardCharsets.ISO_8859_1);
     when(rawResp.getBytes()).thenReturn(bytes);
     Replay.Draft d = ReplayImport.fromTraffic(item, "history");

@@ -33,9 +33,9 @@ final class RouterPanel extends JPanel {
 
   private final Workspace work;
   private final JCheckBox enabled = new JCheckBox("Router on");
-  private final JButton profile = new JButton(), tools = new JButton();
+  private final JButton profile = UiTheme.noHtml(new JButton()), tools = new JButton();
   private final RouteModel model = new RouteModel();
-  private final JTable table = EmptyHint.table(model, "Right-click to add a route");
+  private final JTable table = UiTheme.noHtml(EmptyHint.table(model, "Right-click to add a route"));
   private final JTextField name = new JTextField(), host = new JTextField(), path = new JTextField(),
       ports = new JTextField(), methods = new JTextField(), target = new JTextField(),
       pathFrom = new JTextField(), pathTo = new JTextField(), testUrl = new JTextField();
@@ -302,7 +302,9 @@ final class RouterPanel extends JPanel {
     JPopupMenu menu = new JPopupMenu();
     ButtonGroup group = new ButtonGroup();
     for (String p : c.profiles().keySet()) {
-      JRadioButtonMenuItem item = new JRadioButtonMenuItem(p, p.equals(c.active()));
+      JRadioButtonMenuItem item = UiTheme.noHtml(new JRadioButtonMenuItem()); // names can be imported
+      item.setText(p);
+      item.setSelected(p.equals(c.active()));
       group.add(item);
       item.addActionListener(e -> switchProfile(p));
       menu.add(item);

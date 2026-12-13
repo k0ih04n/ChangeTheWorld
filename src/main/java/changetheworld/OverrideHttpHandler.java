@@ -90,7 +90,10 @@ public final class OverrideHttpHandler implements HttpHandler, AutoCloseable {
       try {
         replay =
             replayer.decide(
-                request, original.toolSource().toolType(), () -> original.body().getBytes());
+                request, original.toolSource().toolType(),
+                // bodies over 32 MiB are not copied (nor recorded), so they match no recorded body
+                () -> original.body().length() > ReplayStore.MAX_RESPONSE
+                    ? OVERSIZED_BODY : original.body().getBytes());
       } catch (Exception e) {
         diagnostics.message("Replay lookup failed (" + e.getClass().getSimpleName() + ")", true);
       }
@@ -99,7 +102,8 @@ public final class OverrideHttpHandler implements HttpHandler, AutoCloseable {
     byte[] recordBody = null;
     if (replay instanceof Replayer.Fetch fetch && fetch.record())
       try {
-        recordBody = original.body().getBytes();
+        // check the size before copying: a request body over 32 MiB is not recorded
+        if (original.body().length() <= ReplayStore.MAX_RESPONSE) recordBody = original.body().getBytes();
       } catch (Exception e) {
         diagnostics.message("Request body unavailable; response not recorded", true);
       }
@@ -246,6 +250,10 @@ public final class OverrideHttpHandler implements HttpHandler, AutoCloseable {
     }
   }
 
+  /** Stands in for a body too large to copy; no recorded (empty or real) body hashes the same. */
+  private static final byte[] OVERSIZED_BODY =
+      "\u0000ctw-oversized-request-body\u0000".getBytes(java.nio.charset.StandardCharsets.ISO_8859_1);
+
   @Override
   public ResponseReceivedAction handleHttpResponseReceived(HttpResponseReceived original) {
     // Only messages that got a request-stage decision are touched, whatever the tool.
@@ -254,7 +262,8 @@ public final class OverrideHttpHandler implements HttpHandler, AutoCloseable {
     // Immediate, unmatched, expired and duplicate callbacks have no pending decision.
     if (decision == null)
       return ResponseReceivedAction.continueWith(original, original.annotations());
-    if (decision.recordBody() != null && replayer != null && recordable(original.statusCode()))
+    if (decision.recordBody() != null && replayer != null && recordable(original.statusCode())
+        && original.body().length() <= ReplayStore.MAX_RESPONSE)
       try {
         replayer.record(
             decision.request(), decision.recordBody(), original.toByteArray().getBytes(),

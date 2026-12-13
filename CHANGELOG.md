@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.5.2 — 2026-12-13
+
+BApp Store hardening.
+
+- Edit in IDE: the edited file's extension now always comes from a short list of inert types (`.json`, `.css`, `.txt`, `.bin`), never from the URL, so a site under test cannot make the OS run a script (`.hta`, `.bat`, `.js` on Windows). The editor is opened with the "edit" action first.
+- Text from traffic, HAR files and imported bundles or libraries is never rendered as HTML in tables, lists, menus, buttons or toasts. New collection names may not contain `<`, `>` or control characters; existing ones still load.
+- Request and response bodies over 32 MiB are skipped before being copied (recording, history import, replay body matching). Proxy history import is filtered inside Burp and capped at 20,000 items.
+- Recording runs on its own worker with a 64 MiB backlog, so traffic bursts no longer fill the I/O queue that saves and imports use; dropped recordings are reported.
+- The Offline table no longer waits for the replay store's lock on the Swing thread.
+- Imports stop after the extension is unloaded; the Snapshots and Compare dialogs are closed on unload; the rule tester dialog is owned by the Burp window.
+- Added an MIT license.
+
 ## 0.5.1 — 2026-12-11
 
 - Fixed a rule staying "Unsaved" after Save (and the discard prompt that followed). Burp's raw editor never clears its modified flag, so the raw view is now compared by content; copy, select-all and right-click no longer count as edits.

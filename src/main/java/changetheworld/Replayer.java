@@ -87,7 +87,8 @@ public final class Replayer {
   public record Missing(String method, String url, int count, long lastSeen) {}
 
   private record Snapshot(
-      Config config, Map<String, List<Replay.Exchange>> index, Set<String> origins) {}
+      Config config, Map<String, List<Replay.Exchange>> index, Set<String> origins,
+      List<Replay.Exchange> exchanges) {}
 
   private final ReplayStore store;
   private final Executor background;
@@ -109,7 +110,7 @@ public final class Replayer {
     this.store = store;
     this.background = background;
     this.inScope = inScope;
-    snapshot.set(new Snapshot(Config.empty(), Map.of(), Set.of()));
+    snapshot.set(new Snapshot(Config.empty(), Map.of(), Set.of(), List.of()));
   }
 
   public ReplayStore store() {
@@ -126,7 +127,7 @@ public final class Replayer {
   }
 
   /** Activates a configuration and rebuilds the index. Call off the EDT. */
-  public void update(Config config) {
+  public synchronized void update(Config config) { // I/O and recording threads both rebuild
     List<Replay.Exchange> exchanges = List.of();
     if (store != null && store.collections().contains(config.collection()))
       exchanges = store.exchanges(config.collection());
@@ -142,12 +143,17 @@ public final class Replayer {
     // Newest first so a lookup without a body match takes the latest recording.
     index.values().forEach(list -> list.sort(
         Comparator.comparingLong(Replay.Exchange::recordedAt).reversed()));
-    snapshot.set(new Snapshot(config, Map.copyOf(index), Set.copyOf(origins)));
+    snapshot.set(new Snapshot(config, Map.copyOf(index), Set.copyOf(origins), List.copyOf(exchanges)));
     version.incrementAndGet();
   }
 
+  /** The active collection as of the last index build; lock-free, safe on the EDT. */
+  public List<Replay.Exchange> exchanges() {
+    return snapshot.get().exchanges();
+  }
+
   /** Re-reads the active collection after imports, deletes or recordings. Call off the EDT. */
-  public void reindex() {
+  public synchronized void reindex() { // reads config() under the lock so it cannot undo an update
     update(config());
   }
 
@@ -207,15 +213,30 @@ public final class Replayer {
     return new Fetch(config.recordMisses());
   }
 
-  /** Records an upstream response in the background; bounded by the store quota. */
+  /** Queued recordings hold their bytes: past this backlog new ones are dropped and counted. */
+  static final long MAX_QUEUED_BYTES = 64L << 20;
+  private final java.util.concurrent.atomic.AtomicLong queuedBytes = new java.util.concurrent.atomic.AtomicLong();
+  private final java.util.concurrent.atomic.AtomicInteger dropped = new java.util.concurrent.atomic.AtomicInteger();
+
+  /** Records an upstream response in the background; bounded by the store quota and backlog. */
   public void record(Rule.Request request, byte[] requestBody, byte[] rawResponse,
       Diagnostics diagnostics) {
     Config config = config();
+    long size = (long) requestBody.length + rawResponse.length;
+    if (queuedBytes.addAndGet(size) > MAX_QUEUED_BYTES) {
+      queuedBytes.addAndGet(-size);
+      dropped.incrementAndGet();
+      return;
+    }
+    try {
     background.execute(
         () -> {
           try {
+            int lost = dropped.getAndSet(0);
+            if (lost > 0)
+              diagnostics.message(lost + " responses not recorded: recording backlog over 64 MiB", true);
             // Record mode may start from an empty project.
-            if (!store.collections().contains(config.collection())) store.create(config.collection());
+            store.createIfAbsent(config.collection());
             store.add(config.collection(), new Replay.Draft(request.method(), request.protocol(),
                 request.host(), request.port(), request.path(), requestBody, rawResponse,
                 "record"));
@@ -225,8 +246,13 @@ public final class Replayer {
           } catch (RuntimeException e) {
             diagnostics.message(
                 "Recording failed (" + e.getClass().getSimpleName() + ")", true);
+          } finally {
+            queuedBytes.addAndGet(-size);
           }
         });
+    } catch (java.util.concurrent.RejectedExecutionException e) {
+      queuedBytes.addAndGet(-size); // unloading
+    }
   }
 
   /** How often a recording was served this session (coverage). */
