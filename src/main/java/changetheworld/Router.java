@@ -3,12 +3,14 @@ package changetheworld;
 import burp.api.montoya.core.ToolType;
 import burp.api.montoya.http.HttpService;
 import burp.api.montoya.http.message.requests.HttpRequest;
+import burp.api.montoya.http.message.responses.HttpResponse;
 import com.google.gson.*;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
+import java.util.regex.Pattern;
 
 /**
  * Traffic router: re-targets requests through Burp's own HTTP stack with {@code withService}.
@@ -22,6 +24,8 @@ public final class Router {
           .setPrettyPrinting()
           .disableHtmlEscaping()
           .create();
+  private static final Pattern COOKIE_DOMAIN = Pattern.compile("(?i);\\s*domain=[^;]*");
+  private static final Pattern COOKIE_SECURE = Pattern.compile("(?i);\\s*secure\\s*(?=;|$)");
 
   /** Persisted router settings: named profiles of ordered routes, one active. */
   public record Config(
@@ -288,6 +292,62 @@ public final class Router {
         if (header.name().equalsIgnoreCase("Authorization") || header.name().equalsIgnoreCase("Cookie"))
           result = result.withRemovedHeader(header.name());
     return result;
+  }
+
+  /** Maps target-bound redirects and cookies back to the origin requested by the client. */
+  public static HttpResponse rewrite(HttpResponse response, Applied applied) {
+    if (!applied.route().rewriteResponse()) return response;
+    var headers = response.headers();
+    List<String[]> next = new ArrayList<>(headers.size());
+    boolean changed = false;
+    for (var header : headers) {
+      String value = rewriteHeader(header.name(), header.value(), applied);
+      changed |= !value.equals(header.value());
+      next.add(new String[] {header.name(), value});
+    }
+    if (!changed) return response;
+    HttpResponse result = response;
+    for (var header : headers) result = result.withRemovedHeader(header.name());
+    for (String[] header : next) result = result.withAddedHeader(header[0], header[1]);
+    return result;
+  }
+
+  static String rewriteHeader(String name, String value, Applied applied) {
+    String lower = name.toLowerCase(Locale.ROOT);
+    if (lower.equals("location") || lower.equals("content-location"))
+      return rewriteUrl(value, applied);
+    if (lower.equals("set-cookie") && applied.changesOrigin()) {
+      String result = COOKIE_DOMAIN.matcher(value).replaceAll("");
+      return applied.fromScheme().equals("http") ? COOKIE_SECURE.matcher(result).replaceAll("") : result;
+    }
+    return value;
+  }
+
+  static String rewriteUrl(String value, Applied applied) {
+    String target = origin(applied.toScheme(), applied.toHost(), applied.toPort());
+    String rest = value;
+    String prefix = "";
+    if (value.regionMatches(true, 0, target, 0, target.length())
+        && (value.length() == target.length() || "/?#".indexOf(value.charAt(target.length())) >= 0)) {
+      prefix = origin(applied.fromScheme(), applied.fromHost(), applied.fromPort());
+      rest = value.substring(target.length());
+    } else if (!value.startsWith("/") || value.startsWith("//")) return value;
+    // The old path-prefix setting migrates into a request transform. Reverse simple prefix edits
+    // in reverse execution order so redirects still lead back to the client-visible path.
+    List<RequestTransform> transforms = applied.route().transforms();
+    for (int i = transforms.size() - 1; i >= 0; i--) {
+      RequestTransform transform = transforms.get(i);
+      if (!transform.enabled()) continue;
+      List<RequestTransform.Action> actions = transform.actions();
+      for (int j = actions.size() - 1; j >= 0; j--) {
+        RequestTransform.Action action = actions.get(j);
+        if (action.field() != RequestTransform.Field.PATH
+            || action.mode() != RequestTransform.Mode.PREFIX || action.replacement().isEmpty()) continue;
+        if (rest.startsWith(action.replacement()))
+          rest = action.find() + rest.substring(action.replacement().length());
+      }
+    }
+    return prefix + rest;
   }
 
   static int defaultPort(String scheme) {

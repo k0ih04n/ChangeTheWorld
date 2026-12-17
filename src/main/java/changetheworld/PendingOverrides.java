@@ -5,10 +5,11 @@ import java.util.function.LongSupplier;
 
 /** Bounded, expiring request-time decisions. No response callback ever re-matches new rules. */
 final class PendingOverrides {
-  /** Either {@code rule} or {@code recordBody} (non-null = record) may be null. */
+  /** Any of {@code rule}, {@code route} and {@code recordBody} may be null. */
   record Decision(
       Rule rule,
       Rule.Request request,
+      Router.Applied route,
       byte[] recordBody,
       long expires,
       long weight) {}
@@ -47,10 +48,15 @@ final class PendingOverrides {
   }
 
   synchronized boolean put(int id, Rule rule, Rule.Request request) {
-    return put(id, rule, request, null);
+    return put(id, rule, request, null, null);
   }
 
   synchronized boolean put(int id, Rule rule, Rule.Request request, byte[] recordBody) {
+    return put(id, rule, request, null, recordBody);
+  }
+
+  synchronized boolean put(int id, Rule rule, Rule.Request request, Router.Applied route,
+      byte[] recordBody) {
     expire();
     long weight =
         1024L
@@ -65,7 +71,7 @@ final class PendingOverrides {
             + (recordBody == null ? 0 : recordBody.length);
     if (entries.containsKey(id) || entries.size() >= capacity || used + weight > budget)
       return false;
-    entries.put(id, new Decision(rule, request, recordBody, clock.getAsLong() + ttl, weight));
+    entries.put(id, new Decision(rule, request, route, recordBody, clock.getAsLong() + ttl, weight));
     used += weight;
     return true;
   }

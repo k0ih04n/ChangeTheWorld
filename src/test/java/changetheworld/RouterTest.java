@@ -80,6 +80,22 @@ class RouterTest {
     assertThrows(IllegalArgumentException.class, () -> router.explain("prod.test/x"));
   }
 
+  @Test
+  void responseMappingUsesClientOriginAndReversesMigratedPathPrefix() {
+    Route old = new Route(UUID.randomUUID(), true, "api", "any", "prod.test",
+        Rule.HostMode.EXACT, "*", "*", "/", Rule.PathMode.PREFIX, List.of(), false,
+        "https", "uat.test", 443, "/api/", "/v2/", Route.HostHeader.TARGET, false, true);
+    Router.Applied applied = Router.applied(old.migrateLegacyPath(), Router.parse("http://prod.test/api/users"));
+    assertEquals("http://prod.test/api/login",
+        Router.rewriteHeader("Location", "https://uat.test/v2/login", applied));
+    assertEquals("/api/login", Router.rewriteHeader("Content-Location", "/v2/login", applied));
+    assertEquals("sid=x; Path=/",
+        Router.rewriteHeader("Set-Cookie", "sid=x; Domain=uat.test; Secure; Path=/", applied));
+    assertEquals("https://other.test/v2/login",
+        Router.rewriteHeader("Location", "https://other.test/v2/login", applied));
+    assertTrue(old.withTarget("https", "other.test", 443).rewriteResponse());
+  }
+
   @Nested
   class Handler {
     MockedStatic<RequestToBeSentAction> actions;
@@ -154,7 +170,7 @@ class RouterTest {
     }
 
     @Test
-    void routesRewriteHostStripAuthAndLeaveResponseUntouched() {
+    void routesRewriteHostAndMapResponseOnce() {
       router.update(config(List.of("REPEATER"), uat(true)));
       handler.handleHttpRequestToBeSent(request);
       assertSame(routed, continued.getFirst()[0]);
@@ -165,8 +181,13 @@ class RouterTest {
       HttpResponseReceived response = mock(HttpResponseReceived.class, RETURNS_SELF);
       when(response.messageId()).thenReturn(7);
       when(response.toolSource()).thenReturn(source);
+      List<HttpHeader> headers = List.of(
+          RouterTestHeaders.header("Location", "https://uat.test:8443/login"),
+          RouterTestHeaders.header("Set-Cookie", "sid=x; Domain=uat.test; Secure"));
+      when(response.headers()).thenReturn(headers);
       handler.handleHttpResponseReceived(response);
-      verify(response, never()).withAddedHeader(anyString(), anyString());
+      verify(response).withAddedHeader("Location", "https://prod.test/login");
+      verify(response).withAddedHeader("Set-Cookie", "sid=x; Secure");
       clearInvocations(response);
       handler.handleHttpResponseReceived(response);
       verify(response, never()).withAddedHeader(anyString(), anyString());

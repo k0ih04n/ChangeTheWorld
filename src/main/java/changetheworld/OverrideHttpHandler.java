@@ -66,7 +66,7 @@ public final class OverrideHttpHandler implements HttpHandler, AutoCloseable {
   /**
    * Pipeline, decided once here: Mock (Proxy only; immediate wins outright), Replay (a hit is
    * served locally with any upstream mock applied on top; a Strict miss is answered locally), then
-   * Router. Upstream mock and Hybrid recording keep a pending response decision.
+   * Router. Upstream mock, optional route rewrite and Hybrid recording keep a pending response decision.
    */
   @Override
   public RequestToBeSentAction handleHttpRequestToBeSent(HttpRequestToBeSent original) {
@@ -140,12 +140,13 @@ public final class OverrideHttpHandler implements HttpHandler, AutoCloseable {
         route = null;
       }
     }
-    boolean needsResponse = rule != null || recordBody != null;
-    if (needsResponse && !pending.put(original.messageId(), rule, request, recordBody)) {
+    boolean needsResponse = rule != null || recordBody != null
+        || (route != null && route.route().rewriteResponse());
+    if (needsResponse && !pending.put(original.messageId(), rule, request, route, recordBody)) {
       if (rule != null)
         diagnostics.record(
             rule, request, false, "Pending response capacity reached; upstream override skipped");
-      else diagnostics.message("Pending response capacity reached; recording skipped", true);
+      else diagnostics.message("Pending response capacity reached; response rewrite or recording skipped", true);
       return RequestToBeSentAction.continueWith(result, notes);
     }
     if (rule == null) return RequestToBeSentAction.continueWith(result, notes);
@@ -281,6 +282,12 @@ public final class OverrideHttpHandler implements HttpHandler, AutoCloseable {
         diagnostics.message("Recording failed (" + e.getClass().getSimpleName() + ")", true);
       }
     HttpResponse base = original;
+    if (decision.route() != null)
+      try {
+        base = Router.rewrite(original, decision.route());
+      } catch (Exception e) {
+        diagnostics.message("Route response rewrite failed (" + e.getClass().getSimpleName() + ")", true);
+      }
     if (decision.rule() == null)
       return ResponseReceivedAction.continueWith(base, original.annotations());
     boolean acquired = processing.tryAcquire();

@@ -60,7 +60,7 @@ class RequestTransformTest {
   }
 
   @Test
-  void oldPathRewriteMigratesToARequestOnlyRule() {
+  void oldPathRewriteMigratesWithoutLosingResponseMapping() {
     Route old = new Route(UUID.randomUUID(), true, "old", "any", "api.test",
         Rule.HostMode.EXACT, "*", "*", "/", Rule.PathMode.PREFIX, List.of(), false,
         "https", "uat.test", 0, "/api/v1/", "/v2/", Route.HostHeader.TARGET,
@@ -70,7 +70,7 @@ class RequestTransformTest {
     Route migrated = config.routes().getFirst();
     assertEquals(3, config.schemaVersion());
     assertEquals("", migrated.pathFrom());
-    assertFalse(migrated.rewriteResponse());
+    assertTrue(migrated.rewriteResponse());
     assertEquals(RequestTransform.Mode.PREFIX,
         migrated.transforms().getFirst().actions().getFirst().mode());
     String raw = "{\"schemaVersion\":1,\"enabled\":true,\"active\":\"test\","

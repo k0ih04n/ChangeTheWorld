@@ -44,6 +44,7 @@ final class RouterPanel extends JPanel {
   private final JComboBox<Route.HostHeader> hostHeader =
       new JComboBox<>(Route.HostHeader.values());
   private final JCheckBox stripAuth = new JCheckBox("Strip Authorization and Cookie");
+  private final JCheckBox rewriteResponse = new JCheckBox("Rewrite redirects and cookies to client host");
   private final JCheckBox inScope = new JCheckBox("Only in Target scope");
   private final JLabel error = new JLabel(" "), targetError = new JLabel(" ");
   private final RequestTransformPanel transforms = new RequestTransformPanel();
@@ -152,6 +153,8 @@ final class RouterPanel extends JPanel {
     addRow(advanced, row, "Host header", hostHeader);
     addRow(advanced, row, "", stripAuth);
     stripAuth.setToolTipText("Avoid sending one environment's credentials to another");
+    addRow(advanced, row, "", rewriteResponse);
+    rewriteResponse.setToolTipText("Map Location and Content-Location back to the client host; adjust Set-Cookie Domain and Secure");
     JPanel advancedPage = new JPanel(new BorderLayout(0, 6));
     advancedPage.add(advanced, BorderLayout.NORTH);
     advancedPage.add(transforms, BorderLayout.CENTER);
@@ -477,6 +480,7 @@ final class RouterPanel extends JPanel {
     transforms.setTransforms(has ? r.transforms() : List.of());
     hostHeader.setSelectedItem(has ? r.hostHeader() : Route.HostHeader.TARGET);
     stripAuth.setSelected(has && r.stripAuth());
+    rewriteResponse.setSelected(has && r.rewriteResponse());
     if (testPanel != null) testPanel.setRoute(r);
     error.setText(" ");
   }
@@ -492,7 +496,7 @@ final class RouterPanel extends JPanel {
         base == null ? List.of() : base.conditions(), inScope.isSelected(),
         t.scheme(), t.host(), t.port(), "", "",
         (Route.HostHeader) hostHeader.getSelectedItem(), stripAuth.isSelected(),
-        false, transforms.transforms());
+        rewriteResponse.isSelected(), transforms.transforms());
   }
 
   // ---- route actions -----------------------------------------------------------------------
@@ -575,7 +579,7 @@ final class RouterPanel extends JPanel {
     return new Route(UUID.randomUUID(), r.enabled(), newName, r.protocol(), r.host(), r.hostMode(),
         r.ports(), r.methods(), r.path(), r.pathMode(), r.conditions(), r.inScopeOnly(),
         r.targetScheme(), r.targetHost(), r.targetPort(), r.pathFrom(), r.pathTo(),
-        r.hostHeader(), r.stripAuth(), false, r.transforms());
+        r.hostHeader(), r.stripAuth(), r.rewriteResponse(), r.transforms());
   }
 
   /** Adds a route from the traffic menu to the active profile and selects it. */

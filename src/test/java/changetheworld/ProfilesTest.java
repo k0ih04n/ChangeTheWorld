@@ -52,18 +52,4 @@ class ProfilesTest {
         () -> new Profiles.Profile(" ", true, true, "", null, null, null, null));
   }
 
-  @Test
-  void libraryFileRoundTripAndRejection() {
-    var export = new Profiles.Export(
-        new Configuration(3, false, true, List.of(CoreTest.rule())), router(),
-        Profiles.Library.empty().with(new Profiles.Profile("A", true, false, "", null, null, null, null)));
-    var back = Profiles.importJson(Profiles.exportJson(export));
-    assertEquals(export.mock(), back.mock());
-    assertEquals(export.router(), back.router());
-    assertEquals(export.workspaces(), back.workspaces());
-    assertThrows(IllegalArgumentException.class, () -> Profiles.importJson("{\"format\":\"other\",\"version\":1}"));
-    assertThrows(IllegalArgumentException.class, () -> Profiles.importJson("[]"));
-    assertThrows(IllegalArgumentException.class, () -> Profiles.importJson(
-        "{\"format\":\"ctw-library\",\"version\":1,\"mock\":{},\"router\":{},\"workspaces\":{}}"));
-  }
 }

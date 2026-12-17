@@ -7,7 +7,6 @@ import burp.api.montoya.ui.editor.HttpResponseEditor;
 import java.awt.*;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.*;
 import java.util.*;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
@@ -981,10 +980,6 @@ public final class MainPanel extends JPanel implements AutoCloseable {
     status.setText("Operation failed");
   }
 
-  private void fileError(String text) {
-    JOptionPane.showMessageDialog(this, text, "ChangeTheWorld", JOptionPane.ERROR_MESSAGE);
-  }
-
   private Rule defaultRule() {
     return new Rule(
         UUID.randomUUID(),
@@ -1256,15 +1251,6 @@ public final class MainPanel extends JPanel implements AutoCloseable {
     runTest(() -> urlInput(selectedMethod, selectedUrl), testButton);
   }
 
-  /** Settings tab entry points (the Mock toolbar no longer carries them). */
-  void importRules() {
-    importJson();
-  }
-
-  void exportRules() {
-    exportJson();
-  }
-
   boolean debugEnabled() {
     return debug.isSelected();
   }
@@ -1461,68 +1447,6 @@ public final class MainPanel extends JPanel implements AutoCloseable {
     JFileChooser chooser = new JFileChooser();
     if (chooser.showOpenDialog(this) == JFileChooser.APPROVE_OPTION)
       file.setText(chooser.getSelectedFile().getAbsolutePath());
-  }
-
-  private Path choose(boolean save) {
-    JFileChooser c = new JFileChooser();
-    return (save ? c.showSaveDialog(this) : c.showOpenDialog(this)) == JFileChooser.APPROVE_OPTION
-        ? c.getSelectedFile().toPath().toAbsolutePath()
-        : null;
-  }
-
-  private boolean overwrite(Path p) {
-    return JOptionPane.showConfirmDialog(
-            this,
-            "Write configuration to this file (replace it if it exists)?",
-            "ChangeTheWorld",
-            JOptionPane.OK_CANCEL_OPTION)
-        == JOptionPane.OK_OPTION;
-  }
-
-  private void importJson() {
-    if (pending || !confirmDiscard()) return;
-    Path p = choose(false);
-    if (p == null) return;
-    if (JOptionPane.showConfirmDialog(
-            this,
-            "Import replaces all saved rules and engine settings. Continue?",
-            "ChangeTheWorld",
-            JOptionPane.OK_CANCEL_OPTION)
-        != JOptionPane.OK_OPTION) return;
-    applyConfiguration(
-        () -> {
-          try {
-            return Configuration.fromJson(
-                new String(Content.readFile(p, Configuration.MAX_JSON), StandardCharsets.UTF_8));
-          } catch (java.io.IOException e) {
-            throw new IllegalArgumentException("Configuration file could not be read", e);
-          }
-        },
-        applied -> {
-          global.setSelected(applied.enabled());
-          debug.setSelected(applied.debug());
-          load(defaultRule());
-          selectId(null);
-        },
-        message ->
-            fileError(
-                "Import failed: invalid, unreadable or oversized configuration. Existing rules"
-                    + " retained."));
-  }
-
-  private void exportJson() {
-    Path p = choose(true);
-    if (p == null || !overwrite(p)) return;
-    Configuration snapshot = config();
-    work.background(
-        () -> {
-          try {
-            Files.writeString(p, snapshot.toJson(), StandardCharsets.UTF_8);
-            work.diagnostics.message("Configuration exported by user", false);
-          } catch (Exception e) {
-            work.onEdt(() -> fileError("Export failed. Check size and write permissions."));
-          }
-        });
   }
 
   private void showTestResults(List<RuleEngine.Explanation> results) {

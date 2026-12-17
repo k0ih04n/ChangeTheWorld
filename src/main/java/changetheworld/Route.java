@@ -109,19 +109,19 @@ public record Route(
 
   /** Converts the old single prefix rewrite to the request-only rule list on load. */
   public Route migrateLegacyPath() {
-    if (pathFrom.isEmpty() && !rewriteResponse) return this;
+    if (pathFrom.isEmpty()) return this;
     List<RequestTransform> next = new ArrayList<>();
     if (!pathFrom.isEmpty()) next.add(RequestTransform.pathPrefix(pathFrom, pathTo));
     next.addAll(transforms);
     return new Route(id, enabled, name, protocol, host, hostMode, ports, methods, path,
         pathMode, conditions, inScopeOnly, targetScheme, targetHost, targetPort, "", "",
-        hostHeader, stripAuth, false, next);
+        hostHeader, stripAuth, rewriteResponse, next);
   }
 
   public Route withTarget(String scheme, String host, int port) {
     return new Route(id, enabled, name, protocol, this.host, hostMode, ports, methods, path,
         pathMode, conditions, inScopeOnly, scheme, host, port, pathFrom, pathTo,
-        hostHeader, stripAuth, false, transforms);
+        hostHeader, stripAuth, rewriteResponse, transforms);
   }
 
   Rule matcher() {

@@ -75,7 +75,7 @@ public final class Workspace implements AutoCloseable {
       candidate = new ProjectStore(api.persistence().extensionData());
     } catch (RuntimeException e) {
       diagnostics.message(
-          "Project persistence unavailable; session only. Export JSON before unloading.", true);
+          "Project persistence unavailable; session only. Export a project package before unloading.", true);
     }
     store = candidate;
     ReplayStore replayStore = null;
@@ -177,7 +177,7 @@ public final class Workspace implements AutoCloseable {
               store.save(config);
             } catch (RuntimeException e) {
               diagnostics.message(
-                  "Project save failed; configuration remains active in memory. Export JSON for"
+                  "Project save failed; configuration remains active in memory. Export a project package for"
                       + " backup.",
                   true);
             }
@@ -253,20 +253,6 @@ public final class Workspace implements AutoCloseable {
     diagnostics.message("Workspace " + profile.name() + ": " + profile.summary(), false);
   }
 
-  /** Replaces mock rules, router settings and workspaces from a library file. EDT. */
-  public void importLibrary(Profiles.Export library, Runnable onEdtDone) {
-    apply(
-        library::mock,
-        applied -> {
-          if (panel != null) panel.externalChange(applied);
-        },
-        error -> diagnostics.message("Library mock rules rejected: " + error, true));
-    updateRouter(library.router());
-    if (routes != null) routes.reload();
-    saveProfiles(library.workspaces());
-    onEdt(onEdtDone);
-  }
-
   /** Activates a router configuration now and saves it in the project off the EDT. */
   public void updateRouter(Router.Config config) {
     synchronized (activationLock) {
@@ -323,7 +309,7 @@ public final class Workspace implements AutoCloseable {
                   store.save(config);
                 } catch (RuntimeException e) {
                   diagnostics.message(
-                      "Project save failed; configuration remains active in memory. Export JSON"
+                      "Project save failed; configuration remains active in memory. Export a project package"
                           + " for backup.",
                       true);
                 }

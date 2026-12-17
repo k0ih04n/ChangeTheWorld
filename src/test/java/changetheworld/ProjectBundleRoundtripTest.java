@@ -52,6 +52,26 @@ class ProjectBundleRoundtripTest {
       assertEquals(1, store.count("Saved"));
       assertEquals(1, store.count("Saved (2)"));
       assertEquals(1, store.snapshots("Saved (2)").size());
+      store.add("Saved", ReplayStoreTest.draft("/new", "HTTP/1.1 201 Created\r\n\r\nnew"));
+      ProjectBundle.apply(work, data, new ProjectBundle.Overrides(false, false, false, true),
+          null, () -> {});
+      Replay.Snapshot beforeImport = store.snapshots("Saved").stream()
+          .filter(s -> s.name().equals("Before project import")).findFirst().orElseThrow();
+      assertTrue(beforeImport.auto());
+      assertEquals(2, beforeImport.count());
+      assertEquals(1, store.count("Saved"));
+      store.restore("Saved", beforeImport.id());
+      assertEquals(Set.of("/hello", "/new"), store.exchanges("Saved").stream()
+          .map(Replay.Exchange::path).collect(java.util.stream.Collectors.toSet()));
+      List<ProjectBundle.SnapshotData> autos = java.util.stream.IntStream.range(0, 10)
+          .mapToObj(i -> new ProjectBundle.SnapshotData("Imported auto " + i, true,
+              data.collections().get("Saved").exchanges())).toList();
+      ProjectBundle.Data withAutos = new ProjectBundle.Data(data.mock(), data.router(),
+          data.workspaces(), data.replay(), Map.of("Saved", new ProjectBundle.CollectionData(
+              data.collections().get("Saved").exchanges(), autos)), data.responses(), data.files());
+      ProjectBundle.apply(work, withAutos, new ProjectBundle.Overrides(false, false, false, true),
+          null, () -> {});
+      assertEquals("Before project import", store.snapshots("Saved").getFirst().name());
     } finally {
       if (work != null) work.close();
       setup.restoreFactory();

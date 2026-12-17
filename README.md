@@ -1,4 +1,4 @@
-# ChangeTheWorld: Mock & Replay 0.5.6
+# ChangeTheWorld: Mock & Replay
 
 **English** · [Tiếng Việt](README.vi.md)
 
@@ -16,7 +16,7 @@ Requirements: JDK 21+, Maven 3.9+, network access to Maven Central for the first
 mvn clean verify
 ```
 
-Load **`target/ChangeTheWorld-0.5.6.jar`** through **Extensions → Installed → Add → Java → Select file**. Use the shaded JAR, not `original-ChangeTheWorld-0.5.6.jar`. Montoya is a `provided` dependency and is excluded from the distributable. Gson and RSyntaxTextArea are bundled in private relocated packages; no separate editor installation is needed.
+Load **`target/ChangeTheWorld-0.5.4.jar`** through **Extensions → Installed → Add → Java → Select file**. Use the shaded JAR, not `original-ChangeTheWorld-0.5.4.jar`. Montoya is a `provided` dependency and is excluded from the distributable. Gson and RSyntaxTextArea are bundled in private relocated packages; no separate editor installation is needed.
 
 The starter used Gradle. It was deliberately migrated to Maven at the user's request; the original starter is preserved in the first Git commit.
 
@@ -81,7 +81,7 @@ The **Router** tab sends matching requests to another scheme, host, port or path
   - **Advanced**: protocol, ports, methods, scope, Host header and auth stripping, followed by ordered **Request Match & Replace** rules. Each rule can have multiple AND/NOT conditions on path, method, host, protocol, port, header, query parameter or body, and up to 32 ordered Replace actions editing path, method, header, query parameter or UTF-8 body. Conditions are checked once per rule; each action sees the request produced by the previous action. Literal and regex replacement affect all matches. Old prefix rewrites and single-action rules are migrated when saved configuration loads.
   - **Test**: edit an HTTP request in Burp's native **Original** editor, switch to the read-only **Modified** editor to preview the request after all rules and its destination, and optionally change the test destination with the pencil button. The equal-width **Response** pane uses Burp's read-only HTTP editor. **Run** explicitly sends the modified request and shows the real response. The test uses the selected route's unsaved form values; its target override is temporary. If Router is enabled for extension-generated traffic, Run is disabled to avoid routing the test again.
 - **Routes**: the first enabled match wins. Matching works like mock rules (host exact, wildcard or regex; path prefix, glob or regex; ports; methods; scope). An empty target field keeps the original value. Switching http↔https maps ports 80↔443.
-- **Host header** follows the target by default. Optional **Strip Authorization and Cookie** keeps one environment's credentials away from another. Router leaves responses unchanged.
+- **Host header** follows the target by default. Optional **Strip Authorization and Cookie** keeps one environment's credentials away from another. Optional **Rewrite redirects and cookies to client host** maps `Location` and `Content-Location` back to the client origin, removes `Set-Cookie` `Domain`, and removes `Secure` when the client used HTTP.
 - If a request transform cannot safely create a valid request, the request is dropped and the extension logs the failure; it is never sent partially transformed. A condition that does not match simply skips its rule. In Proxy history, routed items carry a note `CTW route <name> → <target>`, and mocked items carry `CTW mock <name>`.
 - Right-click a request → **ChangeTheWorld → Route this host to…** adds a route for that host.
 
@@ -183,9 +183,9 @@ Body export supports identity, gzip and zlib-wrapped deflate, with a decompressi
 
 ## Persistence, backup and diagnostics
 
-Rules, order, file paths, content, engine state and debug state are saved through `api.persistence().extensionData()` under a versioned schema. Schema 3 (0.3.0) adds the advanced match fields and conditions; schema 2 added execution mode and immediate response metadata. Schema 1 and 2 are migrated automatically with the same meaning (old rules keep upstream mode, EXACT/REGEX map to the matching host and path modes); the existing project storage key is retained. Export a JSON backup before upgrading if you may downgrade: older extension versions reject newer schemas. Project rules never use global preferences. Hit counts/activity are session-only.
+Rules, order, file paths, content, engine state and debug state are saved through `api.persistence().extensionData()` under a versioned schema. Schema 3 (0.3.0) adds the advanced match fields and conditions; schema 2 added execution mode and immediate response metadata. Schema 1 and 2 are migrated automatically with the same meaning (old rules keep upstream mode, EXACT/REGEX map to the matching host and path modes); the existing project storage key is retained. Keep a Burp project backup before upgrading if you may downgrade: older extension versions reject newer schemas. Project rules never use global preferences. Hit counts/activity are session-only.
 
-With a Burp project file, configuration belongs to that project. Without one, Montoya stores it in memory; use **Export JSON** before exiting Burp and **Import JSON** to restore. If native persistence is unavailable or a write fails, the live configuration remains in memory with a diagnostic warning. A malformed/future saved schema disables the engine and retains the stored data until an explicit save. Imports validate all rules before replacing configuration, and require confirmation. Exported content and file paths can be sensitive: choose an appropriate backup location.
+With a Burp project file, configuration belongs to that project. Without one, Montoya stores it in memory; use **Settings → Export project…** before exiting Burp and **Import project…** to restore. If native persistence is unavailable or a write fails, the live configuration remains in memory with a diagnostic warning. A malformed/future saved schema disables the engine and retains the stored data until an explicit save. Project imports validate the package before applying selected components. Exported content and file paths can be sensitive: choose an appropriate backup location.
 
 The activity panel retains 300 events. Matched events include timestamp, rule ID/name, method, URL with query values redacted, type and success/failure. No bodies, request authorization headers or cookies are logged. Paths and user-entered rule names remain visible. Hits count successful replacements. Debug adds configuration activation information.
 

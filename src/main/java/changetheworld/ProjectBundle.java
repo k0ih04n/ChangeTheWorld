@@ -245,11 +245,17 @@ final class ProjectBundle {
     for (List<Route> list : mergedRouter.profiles().values()) for (Route r : list) r.matcher().compile();
     if (store != null) for (var entry : data.collections().entrySet()) {
       String name = collectionNames.get(entry.getKey());
-      if (store.collections().contains(name)) store.delete(name);
-      store.create(name);
-      for (Replay.Exchange e : entry.getValue().exchanges()) store.put(name, e, data.responses().get(e.responseHash()));
+      boolean exists = store.collections().contains(name);
+      if (!exists) store.create(name);
+      // Import source snapshots first. The pre-import safety snapshot must be the newest auto
+      // snapshot so the ten-snapshot retention policy cannot prune it during this import.
       for (SnapshotData snapshot : entry.getValue().snapshots())
         store.importSnapshot(name, snapshot.name(), snapshot.auto(), snapshot.exchanges(), data.responses()::get);
+      if (exists) {
+        store.snapshot(name, "Before project import", true);
+        store.remove(name, store.exchanges(name).stream().map(Replay.Exchange::id).toList());
+      }
+      for (Replay.Exchange e : entry.getValue().exchanges()) store.put(name, e, data.responses().get(e.responseHash()));
     }
     work.update(mergedMock);
     work.onEdt(() -> work.mockChanged(mergedMock));
