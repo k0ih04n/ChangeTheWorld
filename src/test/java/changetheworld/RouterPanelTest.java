@@ -4,12 +4,55 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 import burp.api.montoya.MontoyaApi;
+import burp.api.montoya.http.HttpService;
+import burp.api.montoya.http.message.requests.HttpRequest;
+import burp.api.montoya.internal.MontoyaObjectFactory;
+import burp.api.montoya.internal.ObjectFactoryLocator;
+import burp.api.montoya.ui.editor.EditorOptions;
+import burp.api.montoya.ui.editor.HttpRequestEditor;
+import burp.api.montoya.ui.editor.HttpResponseEditor;
+import java.awt.Component;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.swing.*;
 import org.junit.jupiter.api.Test;
 
 class RouterPanelTest {
+  @Test
+  void testUsesBurpEditorsWithEqualColumns() {
+    MontoyaApi api = mock(MontoyaApi.class, RETURNS_DEEP_STUBS);
+    HttpRequestEditor input = mock(HttpRequestEditor.class);
+    HttpRequestEditor preview = mock(HttpRequestEditor.class);
+    HttpResponseEditor output = mock(HttpResponseEditor.class);
+    when(input.uiComponent()).thenReturn(new JPanel());
+    when(preview.uiComponent()).thenReturn(new JPanel());
+    when(output.uiComponent()).thenReturn(new JPanel());
+    when(api.userInterface().createHttpRequestEditor()).thenReturn(input);
+    when(api.userInterface().createHttpRequestEditor(EditorOptions.READ_ONLY)).thenReturn(preview);
+    when(api.userInterface().createHttpResponseEditor(EditorOptions.READ_ONLY)).thenReturn(output);
+    Workspace work = new Workspace(api);
+    try {
+      RouterTestPanel panel = new RouterTestPanel(work, () -> null);
+      JSplitPane split = (JSplitPane) panel.getComponent(0);
+      assertEquals(0.5, split.getResizeWeight());
+      assertSame(input.uiComponent(), findEditor(split.getLeftComponent(), input.uiComponent()));
+      assertSame(preview.uiComponent(), findEditor(split.getLeftComponent(), preview.uiComponent()));
+      assertSame(output.uiComponent(), findEditor(split.getRightComponent(), output.uiComponent()));
+      verify(api.userInterface()).createHttpRequestEditor(EditorOptions.READ_ONLY);
+      verify(api.userInterface()).createHttpResponseEditor(EditorOptions.READ_ONLY);
+    } finally { work.close(); }
+  }
+
+  private static Component findEditor(Component parent, Component wanted) {
+    if (parent == wanted) return parent;
+    if (parent instanceof java.awt.Container container)
+      for (Component child : container.getComponents()) {
+        Component found = findEditor(child, wanted);
+        if (found != null) return found;
+      }
+    return null;
+  }
+
   @Test
   void targetFieldKeepsOmittedParts() {
     assertEquals(new RouterPanel.Target("", "", 0), RouterPanel.parseTarget(""));
@@ -28,7 +71,24 @@ class RouterPanelTest {
 
   @Test
   void addRouteSavesToActiveProfile() throws Exception {
-    Workspace work = new Workspace(mock(MontoyaApi.class, RETURNS_DEEP_STUBS));
+    MontoyaApi api = mock(MontoyaApi.class, RETURNS_DEEP_STUBS);
+    HttpRequestEditor input = mock(HttpRequestEditor.class);
+    HttpRequestEditor preview = mock(HttpRequestEditor.class);
+    HttpResponseEditor output = mock(HttpResponseEditor.class);
+    when(input.uiComponent()).thenReturn(new JPanel());
+    when(preview.uiComponent()).thenReturn(new JPanel());
+    when(output.uiComponent()).thenReturn(new JPanel());
+    when(api.userInterface().createHttpRequestEditor()).thenReturn(input);
+    when(api.userInterface().createHttpRequestEditor(EditorOptions.READ_ONLY)).thenReturn(preview);
+    when(api.userInterface().createHttpResponseEditor(EditorOptions.READ_ONLY)).thenReturn(output);
+    MontoyaObjectFactory previous = ObjectFactoryLocator.FACTORY;
+    MontoyaObjectFactory factory = mock(MontoyaObjectFactory.class);
+    when(factory.httpService(anyString(), anyInt(), anyBoolean())).thenReturn(mock(HttpService.class));
+    HttpRequest defaultRequest = mock(HttpRequest.class);
+    when(defaultRequest.headerValue("Host")).thenReturn("api.test");
+    when(factory.httpRequest(any(HttpService.class), anyString())).thenReturn(defaultRequest);
+    ObjectFactoryLocator.FACTORY = factory;
+    Workspace work = new Workspace(api);
     AtomicReference<Throwable> failure = new AtomicReference<>();
     try {
       SwingUtilities.invokeAndWait(() -> {
@@ -43,6 +103,7 @@ class RouterPanelTest {
       });
     } finally {
       work.close();
+      ObjectFactoryLocator.FACTORY = previous;
     }
     if (failure.get() != null) throw new AssertionError(failure.get());
   }

@@ -93,7 +93,7 @@ final class WorkspaceBar extends JPanel {
     }
     if (!library.profiles().isEmpty()) popup.addSeparator();
     popup.add(MenuGroup.CREATE.style(item("Save current as…", this::saveAs)));
-    popup.add(item("Settings (library, storage, diagnostics)…", work::openSettings));
+    popup.add(item("Settings (project transfer, storage, diagnostics)…", work::openSettings));
     String active = library.active();
     if (!active.isEmpty()) {
       popup.add(item("Update “" + active + "” from current settings", this::update));

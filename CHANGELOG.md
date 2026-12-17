@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased
+
+- Added a Settings tab after Offline with project Export/Import dialogs. Exports can select individual Mock rules, Router profiles and routes, workspaces, Offline collections with snapshots, and local files.
+- Project import adds by default, offers Override per component, imports Mock rules disabled, and preserves the active settings unless explicitly requested.
+- The `.ctw-project.zip` package validates its manifest and response/file checksums before import.
+
+## 0.5.6 — 2026-12-16
+
+- Each Router Request Match & Replace rule can contain up to 32 ordered Replace actions. Conditions are evaluated once per rule; each action sees the request produced by the previous action.
+- Router Test previews every action. A failing action drops the request and diagnostics identify its rule and action number.
+- Existing Router schema 1 and 2 configurations migrate their single action into a one-item list; new saves use schema 3.
+
+## 0.5.5 — 2026-12-15
+
+- Router now supports ordered, request-only Match & Replace rules per route with multiple conditions. The old prefix rewrite migrates to a request rule when Router configuration loads.
+- Router Test previews Original/Modified requests and the destination, permits a temporary target override, and sends a real request only when Run is pressed.
+- Router Test now embeds Burp's native HTTP request and response editors in equal-width panes. Original is editable; Modified and Response are read only.
+- Request Match & Replace clarifies that Name is used only for header and query parameter edits, and explains each replace mode on hover.
+- Removed Router response rewriting. A failed request transformation drops the request instead of sending a partially modified message.
+
 ## 0.5.4 — 2026-12-13
 
 Changes from the BApp Store review.

@@ -26,7 +26,19 @@ public record Route(
     String pathTo,
     HostHeader hostHeader,
     boolean stripAuth,
-    boolean rewriteResponse) {
+    boolean rewriteResponse,
+    List<RequestTransform> transforms) {
+
+  /** Compatibility constructor for existing project data and callers. */
+  public Route(UUID id, boolean enabled, String name, String protocol, String host,
+      Rule.HostMode hostMode, String ports, String methods, String path,
+      Rule.PathMode pathMode, List<MatchCondition> conditions, boolean inScopeOnly,
+      String targetScheme, String targetHost, int targetPort, String pathFrom,
+      String pathTo, HostHeader hostHeader, boolean stripAuth, boolean rewriteResponse) {
+    this(id, enabled, name, protocol, host, hostMode, ports, methods, path, pathMode,
+        conditions, inScopeOnly, targetScheme, targetHost, targetPort, pathFrom, pathTo,
+        hostHeader, stripAuth, rewriteResponse, List.of());
+  }
 
   public enum HostHeader {
     TARGET("Target host"),
@@ -57,6 +69,8 @@ public record Route(
     targetHost = Objects.requireNonNullElse(targetHost, "").trim();
     pathFrom = Objects.requireNonNullElse(pathFrom, "").trim();
     pathTo = Objects.requireNonNullElse(pathTo, "").trim();
+    transforms = transforms == null ? List.of() : List.copyOf(transforms);
+    if (transforms.size() > 64) throw new IllegalArgumentException("At most 64 request transforms per route");
     if (!Set.of("", "http", "https").contains(targetScheme))
       throw new IllegalArgumentException("Target scheme must be http, https or empty");
     if (targetHost.length() > 253
@@ -72,7 +86,8 @@ public record Route(
       throw new IllegalArgumentException("Set the path prefix to replace");
     if (pathFrom.length() > 2048 || pathTo.length() > 2048)
       throw new IllegalArgumentException("Path prefix too long");
-    if (targetScheme.isEmpty() && targetHost.isEmpty() && targetPort == 0 && pathFrom.isEmpty())
+    if (targetScheme.isEmpty() && targetHost.isEmpty() && targetPort == 0 && pathFrom.isEmpty()
+        && transforms.isEmpty())
       throw new IllegalArgumentException("Set a target scheme, host, port or path rewrite");
     matcher(id, enabled, name, protocol, host, hostMode, ports, methods, path, pathMode,
         conditions, inScopeOnly); // validates the match fields
@@ -83,13 +98,30 @@ public record Route(
       int targetPort) {
     return new Route(UUID.randomUUID(), true, name, "any", host, Rule.HostMode.EXACT, "*", "*",
         "/", Rule.PathMode.PREFIX, List.of(), false, targetScheme, targetHost, targetPort, "", "",
-        HostHeader.TARGET, false, true);
+        HostHeader.TARGET, false, false, List.of());
   }
 
   public Route withEnabled(boolean value) {
     return new Route(id, value, name, protocol, host, hostMode, ports, methods, path, pathMode,
         conditions, inScopeOnly, targetScheme, targetHost, targetPort, pathFrom, pathTo,
-        hostHeader, stripAuth, rewriteResponse);
+        hostHeader, stripAuth, rewriteResponse, transforms);
+  }
+
+  /** Converts the old single prefix rewrite to the request-only rule list on load. */
+  public Route migrateLegacyPath() {
+    if (pathFrom.isEmpty() && !rewriteResponse) return this;
+    List<RequestTransform> next = new ArrayList<>();
+    if (!pathFrom.isEmpty()) next.add(RequestTransform.pathPrefix(pathFrom, pathTo));
+    next.addAll(transforms);
+    return new Route(id, enabled, name, protocol, host, hostMode, ports, methods, path,
+        pathMode, conditions, inScopeOnly, targetScheme, targetHost, targetPort, "", "",
+        hostHeader, stripAuth, false, next);
+  }
+
+  public Route withTarget(String scheme, String host, int port) {
+    return new Route(id, enabled, name, protocol, this.host, hostMode, ports, methods, path,
+        pathMode, conditions, inScopeOnly, scheme, host, port, pathFrom, pathTo,
+        hostHeader, stripAuth, false, transforms);
   }
 
   Rule matcher() {
@@ -110,6 +142,8 @@ public record Route(
     String scheme = targetScheme.isEmpty() ? "*" : targetScheme;
     String target = scheme + "://" + (targetHost.isEmpty() ? "*" : targetHost)
         + (targetPort == 0 ? "" : ":" + targetPort);
-    return pathFrom.isEmpty() ? target : target + " " + pathFrom + " → " + (pathTo.isEmpty() ? "/" : pathTo);
+    int replacements = transforms.stream().mapToInt(t -> t.actions().size()).sum();
+    return target + (transforms.isEmpty() ? "" : " · " + transforms.size()
+        + " rules / " + replacements + " replaces");
   }
 }

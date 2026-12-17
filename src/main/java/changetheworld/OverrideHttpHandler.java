@@ -66,7 +66,7 @@ public final class OverrideHttpHandler implements HttpHandler, AutoCloseable {
   /**
    * Pipeline, decided once here: Mock (Proxy only; immediate wins outright), Replay (a hit is
    * served locally with any upstream mock applied on top; a Strict miss is answered locally), then
-   * Router. Upstream mock, route rewrite and Hybrid recording keep a pending decision.
+   * Router. Upstream mock and Hybrid recording keep a pending response decision.
    */
   @Override
   public RequestToBeSentAction handleHttpRequestToBeSent(HttpRequestToBeSent original) {
@@ -118,10 +118,19 @@ public final class OverrideHttpHandler implements HttpHandler, AutoCloseable {
 
     HttpRequest result = original;
     Annotations notes = original.annotations();
-    if (route != null)
+    if (route != null) {
+      String routeName = route.route().name();
       try {
-        result = Router.apply(result, route);
+        result = Router.apply(result, route,
+            reason -> diagnostics.message("Route " + routeName
+                + " request transform skipped: " + reason, true));
         notes = note(notes, route.note());
+      } catch (Router.TransformFailure e) {
+        diagnostics.message("Route " + route.route().name() + " "
+            + e.getMessage() + "; request dropped ("
+            + e.getCause().getClass().getSimpleName() + ")", true);
+        return RequestToBeSentAction.drop(
+            note(notes, "CTW route transform failed; request dropped"));
       } catch (Exception e) {
         diagnostics.message(
             "Route " + route.route().name() + " failed (" + e.getClass().getSimpleName()
@@ -130,13 +139,13 @@ public final class OverrideHttpHandler implements HttpHandler, AutoCloseable {
         result = original;
         route = null;
       }
-    boolean needsResponse =
-        rule != null || recordBody != null || (route != null && route.route().rewriteResponse());
-    if (needsResponse && !pending.put(original.messageId(), rule, request, route, recordBody)) {
+    }
+    boolean needsResponse = rule != null || recordBody != null;
+    if (needsResponse && !pending.put(original.messageId(), rule, request, recordBody)) {
       if (rule != null)
         diagnostics.record(
             rule, request, false, "Pending response capacity reached; upstream override skipped");
-      else diagnostics.message("Pending response capacity reached; response rewrite skipped", true);
+      else diagnostics.message("Pending response capacity reached; recording skipped", true);
       return RequestToBeSentAction.continueWith(result, notes);
     }
     if (rule == null) return RequestToBeSentAction.continueWith(result, notes);
@@ -272,13 +281,6 @@ public final class OverrideHttpHandler implements HttpHandler, AutoCloseable {
         diagnostics.message("Recording failed (" + e.getClass().getSimpleName() + ")", true);
       }
     HttpResponse base = original;
-    if (decision.route() != null)
-      try {
-        base = Router.rewrite(original, decision.route());
-      } catch (Exception e) {
-        diagnostics.message(
-            "Route response rewrite failed (" + e.getClass().getSimpleName() + ")", true);
-      }
     if (decision.rule() == null)
       return ResponseReceivedAction.continueWith(base, original.annotations());
     boolean acquired = processing.tryAcquire();

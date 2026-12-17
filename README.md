@@ -1,4 +1,4 @@
-# ChangeTheWorld: Mock & Replay 0.5.4
+# ChangeTheWorld: Mock & Replay 0.5.6
 
 **English** · [Tiếng Việt](README.vi.md)
 
@@ -16,7 +16,7 @@ Requirements: JDK 21+, Maven 3.9+, network access to Maven Central for the first
 mvn clean verify
 ```
 
-Load **`target/ChangeTheWorld-0.5.4.jar`** through **Extensions → Installed → Add → Java → Select file**. Use the shaded JAR, not `original-ChangeTheWorld-0.5.4.jar`. Montoya is a `provided` dependency and is excluded from the distributable. Gson and RSyntaxTextArea are bundled in private relocated packages; no separate editor installation is needed.
+Load **`target/ChangeTheWorld-0.5.6.jar`** through **Extensions → Installed → Add → Java → Select file**. Use the shaded JAR, not `original-ChangeTheWorld-0.5.6.jar`. Montoya is a `provided` dependency and is excluded from the distributable. Gson and RSyntaxTextArea are bundled in private relocated packages; no separate editor installation is needed.
 
 The starter used Gradle. It was deliberately migrated to Maven at the user's request; the original starter is preserved in the first Git commit.
 
@@ -67,7 +67,7 @@ Browser-to-Burp connectivity and HTTPS trust/handshake are still necessary. Mont
 
 ## Layout
 
-The ChangeTheWorld tab has three sub-tabs: **Mock**, **Router** and **Offline**. Settings (library import/export, storage, diagnostics) are in Burp's own **Settings → Extensions** window; open them from **Workspace ▾ → Settings…** or the ChangeTheWorld menu. On the right of the tab row, three pills show the live state (`Mock on · Route uat · Offline Hybrid · shop`), next to the **Workspace ▾** chip. Each toolbar keeps only its main actions. Everything that acts on a row (edit, duplicate, enable, move, copy, delete, edit in IDE…) is in the row's **right-click menu**, with shortcuts: Enter edits, Delete removes, Ctrl+C copies, Alt+↑/↓ reorders. Confirmations appear briefly as small toasts near the pointer.
+The ChangeTheWorld tab has four sub-tabs: **Mock**, **Router**, **Offline** and **Settings**. Settings contains project transfer, storage and diagnostics; open it directly or from **Workspace ▾ → Settings…**. On the right of the tab row, three pills show the live state (`Mock on · Route uat · Offline Hybrid · shop`), next to the **Workspace ▾** chip. Each toolbar keeps only its main actions. Everything that acts on a row (edit, duplicate, enable, move, copy, delete, edit in IDE…) is in the row's **right-click menu**, with shortcuts: Enter edits, Delete removes, Ctrl+C copies, Alt+↑/↓ reorders. Confirmations appear briefly as small toasts near the pointer.
 
 ## Router — send traffic to another environment
 
@@ -77,11 +77,12 @@ The **Router** tab sends matching requests to another scheme, host, port or path
 - **Profile ▾** switches, creates, duplicates, renames or deletes profiles. **Tools ▾** is Proxy by default; tick Repeater, Intruder, Scanner and so on to route their requests with the same profile.
 - The route form has three parts:
   - **Match**: host and path.
-  - **Send to**: one **Target** field such as `https://api.uat.example:8443`. Any part you leave out keeps the original, so `https://` only switches the scheme, while `uat.example` only changes the host. An optional path-prefix rewrite also lives here.
-  - **Advanced** (collapsed): protocol, ports, methods, scope, Host header, auth stripping, response rewriting.
+  - **Send to**: one **Target** field such as `https://api.uat.example:8443`. Any part you leave out keeps the original, so `https://` only switches the scheme, while `uat.example` only changes the host. The pencil button opens a Host / Port / Use HTTPS popup.
+  - **Advanced**: protocol, ports, methods, scope, Host header and auth stripping, followed by ordered **Request Match & Replace** rules. Each rule can have multiple AND/NOT conditions on path, method, host, protocol, port, header, query parameter or body, and up to 32 ordered Replace actions editing path, method, header, query parameter or UTF-8 body. Conditions are checked once per rule; each action sees the request produced by the previous action. Literal and regex replacement affect all matches. Old prefix rewrites and single-action rules are migrated when saved configuration loads.
+  - **Test**: edit an HTTP request in Burp's native **Original** editor, switch to the read-only **Modified** editor to preview the request after all rules and its destination, and optionally change the test destination with the pencil button. The equal-width **Response** pane uses Burp's read-only HTTP editor. **Run** explicitly sends the modified request and shows the real response. The test uses the selected route's unsaved form values; its target override is temporary. If Router is enabled for extension-generated traffic, Run is disabled to avoid routing the test again.
 - **Routes**: the first enabled match wins. Matching works like mock rules (host exact, wildcard or regex; path prefix, glob or regex; ports; methods; scope). An empty target field keeps the original value. Switching http↔https maps ports 80↔443.
-- **Host header** follows the target by default. Optional **Strip Authorization and Cookie** keeps one environment's credentials away from another. **Rewrite Location and Set-Cookie back** (on by default) keeps redirects and cookies on the host the client asked for.
-- **Test URL** shows which route wins and where the request goes. In Proxy history, routed items carry a note `CTW route <name> → <target>`, and mocked items carry `CTW mock <name>`.
+- **Host header** follows the target by default. Optional **Strip Authorization and Cookie** keeps one environment's credentials away from another. Router leaves responses unchanged.
+- If a request transform cannot safely create a valid request, the request is dropped and the extension logs the failure; it is never sent partially transformed. A condition that does not match simply skips its rule. In Proxy history, routed items carry a note `CTW route <name> → <target>`, and mocked items carry `CTW mock <name>`.
 - Right-click a request → **ChangeTheWorld → Route this host to…** adds a route for that host.
 
 Notes: the original host must resolve (Burp resolves DNS before extensions see the request; add a hostname override if needed). `text/event-stream` responses are not passed to extensions, so they are routed but not rewritten.
@@ -120,7 +121,7 @@ The **Workspace ▾** chip at the right of the tab row saves the current combina
 Pick a workspace in the bar, or in Burp's top menu **ChangeTheWorld**, to switch every module at once. The next request uses the new settings; requests already in flight keep their decision. The right side of the bar always shows the live state, for example `Mock on · Route uat (Proxy, Repeater) · Offline Hybrid: shop`.
 
 - **Save current as…**, **Update** and **Delete** are in the chip's menu. Delete removes only the combination; rules, routes and recordings stay.
-- **Settings (Burp Settings → Extensions) → Export library… / Import library…** move mock rules, router profiles and workspaces between projects as one JSON file. Recordings travel separately as `.ctw.zip` bundles from the Offline tab. Import checks every part before replacing anything, and keeps existing recordings.
+- **Settings → Export project… / Import project…** create a `.ctw-project.zip` package containing selected Mock rules, Router profiles and routes, workspaces, Offline recordings and snapshots, and optional local files. Export lets you select individual rules and routes. Import previews component counts and adds by default; each component has its own Override checkbox. Imported Mock rules start disabled. The current active workspace and module settings stay active unless you select **Restore active workspace and module settings**. This is a ChangeTheWorld data package, not a Burp project file.
 
 Everything is stored in the Burp project; nothing goes to global preferences.
 

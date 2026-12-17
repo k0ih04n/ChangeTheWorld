@@ -75,27 +75,9 @@ class RouterTest {
     assertEquals("/other", Router.targetPath(api, "/other"));
     Router router = new Router();
     router.update(config(null, api));
-    assertEquals("api → https://prod.test/v2/x", router.explain("https://prod.test/api/v1/x"));
+    assertEquals("api → https://prod.test/api/v1/x", router.explain("https://prod.test/api/v1/x"));
     assertTrue(router.explain("https://nope.test/").startsWith("No route"));
     assertThrows(IllegalArgumentException.class, () -> router.explain("prod.test/x"));
-  }
-
-  @Test
-  void responseHeadersMapBackToTheClientOrigin() {
-    Route api = new Route(UUID.randomUUID(), true, "api", "any", "prod.test", Rule.HostMode.EXACT,
-        "*", "*", "/", Rule.PathMode.PREFIX, List.of(), false, "https", "uat.test", 8443,
-        "/api/", "/v2/", Route.HostHeader.TARGET, false, true);
-    var a = Router.applied(api, Router.parse("http://prod.test/api/x"));
-    assertEquals("http://prod.test/api/login?a=1",
-        Router.rewriteHeader("Location", "https://UAT.test:8443/v2/login?a=1", a));
-    assertEquals("/api/home", Router.rewriteHeader("Location", "/v2/home", a));
-    assertEquals("https://uat.test:84430/x",
-        Router.rewriteHeader("Location", "https://uat.test:84430/x", a));
-    assertEquals("https://elsewhere.test/v2/x",
-        Router.rewriteHeader("Location", "https://elsewhere.test/v2/x", a));
-    assertEquals("sid=1; Path=/; HttpOnly",
-        Router.rewriteHeader("Set-Cookie", "sid=1; Domain=.uat.test; Path=/; Secure; HttpOnly", a));
-    assertEquals("x", Router.rewriteHeader("X-Other", "x", a));
   }
 
   @Nested
@@ -172,7 +154,7 @@ class RouterTest {
     }
 
     @Test
-    void routesRewritesHostStripsAuthNotesAndMapsTheResponseBack() {
+    void routesRewriteHostStripAuthAndLeaveResponseUntouched() {
       router.update(config(List.of("REPEATER"), uat(true)));
       handler.handleHttpRequestToBeSent(request);
       assertSame(routed, continued.getFirst()[0]);
@@ -183,11 +165,8 @@ class RouterTest {
       HttpResponseReceived response = mock(HttpResponseReceived.class, RETURNS_SELF);
       when(response.messageId()).thenReturn(7);
       when(response.toolSource()).thenReturn(source);
-      HttpHeader location = RouterTestHeaders.header("Location", "https://uat.test:8443/home");
-      when(response.headers()).thenReturn(List.of(location));
       handler.handleHttpResponseReceived(response);
-      verify(response).withAddedHeader("Location", "https://prod.test/home");
-      // The decision is consumed once.
+      verify(response, never()).withAddedHeader(anyString(), anyString());
       clearInvocations(response);
       handler.handleHttpResponseReceived(response);
       verify(response, never()).withAddedHeader(anyString(), anyString());
@@ -199,6 +178,24 @@ class RouterTest {
       when(request.withService(target)).thenThrow(new IllegalStateException("boom"));
       handler.handleHttpRequestToBeSent(request);
       assertSame(request, continued.getFirst()[0]);
+    }
+
+    @Test
+    void invalidRequestTransformDropsTheRequestBeforeSending() {
+      RequestTransform edit = new RequestTransform(UUID.randomUUID(), true, "bad path",
+          List.of(), new RequestTransform.Action(RequestTransform.Field.PATH, "",
+              RequestTransform.Mode.SET, "", "invalid-path"));
+      Route base = uat(false);
+      Route route = new Route(base.id(), base.enabled(), base.name(), base.protocol(),
+          base.host(), base.hostMode(), base.ports(), base.methods(), base.path(),
+          base.pathMode(), base.conditions(), base.inScopeOnly(), base.targetScheme(),
+          base.targetHost(), base.targetPort(), "", "", base.hostHeader(), false, false,
+          List.of(edit));
+      router.update(config(List.of("REPEATER"), route));
+      handler.handleHttpRequestToBeSent(request);
+      actions.verify(() -> RequestToBeSentAction.drop(any()));
+      verify(request, never()).withService(any());
+      assertTrue(continued.isEmpty());
     }
   }
 }
