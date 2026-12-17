@@ -19,7 +19,7 @@ Cần JDK 21+, Maven 3.9+ và mạng tới Maven Central ở lần build đầu.
 mvn clean verify
 ```
 
-Nạp **`target/ChangeTheWorld-0.5.4.jar`** qua **Extensions → Installed → Add → Java → Select file**. Dùng jar đã shade, **không** dùng `original-ChangeTheWorld-0.5.4.jar`. Montoya không đóng gói vào jar. Gson và RSyntaxTextArea được đóng gói sẵn ở package riêng nên không phải cài thêm gì.
+Nạp **`target/ChangeTheWorld-0.5.5.jar`** qua **Extensions → Installed → Add → Java → Select file**. Dùng jar đã shade, **không** dùng `original-ChangeTheWorld-0.5.5.jar`. Montoya không đóng gói vào jar. Gson và RSyntaxTextArea được đóng gói sẵn ở package riêng nên không phải cài thêm gì.
 
 ## Rule và cách match
 

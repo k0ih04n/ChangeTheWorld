@@ -17,7 +17,7 @@ mvn -o clean verify                        # offline once deps are cached
 mvn -Dtest=UiTest -Dctw.uiPreview=true test   # renders target/ui-preview*.png (needs a display)
 ```
 
-- Load `target/ChangeTheWorld-0.5.4.jar` in Burp, never `original-ChangeTheWorld-0.5.4.jar`. The jar must contain `Extension.class` and must not contain `burp/api/montoya/` (Montoya is `provided`; Gson and RSyntaxTextArea are shaded into `changetheworld.internal.*`).
+- Load `target/ChangeTheWorld-0.5.5.jar` in Burp, never `original-ChangeTheWorld-0.5.5.jar`. The jar must contain `Extension.class` and must not contain `burp/api/montoya/` (Montoya is `provided`; Gson and RSyntaxTextArea are shaded into `changetheworld.internal.*`).
 - Mockito runs as a Surefire `-javaagent` from the local Maven repo (see `pom.xml` argLine); a custom `-Dmaven.repo.local` must still contain mockito-core 5.20.0.
 - UI tests mock Burp's native editors and run Swing work on the EDT.
 - CI (`.github/workflows/ci.yml`) runs `mvn clean verify` plus the jar-content check on pushes to main and on PRs. Releasing: bump the pom `version` and `finalName`, add a `## <version> — <date>` section to CHANGELOG.md (it becomes the release notes; the workflow fails without it), then push a tag `v<version>`; `release.yml` refuses a tag that doesn't match the pom version and attaches the shaded jar to a GitHub release.

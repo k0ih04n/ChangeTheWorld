@@ -98,7 +98,7 @@ public record Route(
       int targetPort) {
     return new Route(UUID.randomUUID(), true, name, "any", host, Rule.HostMode.EXACT, "*", "*",
         "/", Rule.PathMode.PREFIX, List.of(), false, targetScheme, targetHost, targetPort, "", "",
-        HostHeader.TARGET, false, false, List.of());
+        HostHeader.TARGET, false, true, List.of());
   }
 
   public Route withEnabled(boolean value) {

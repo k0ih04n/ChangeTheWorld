@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.5 — 2026-12-17
 
 - Added a Settings tab after Offline with project Export/Import dialogs. Exports can select individual Mock rules, Router profiles and routes, workspaces, Offline collections with snapshots, and local files.
 - Removed the superseded library and Mock JSON import/export commands.
@@ -14,7 +14,7 @@
 - Router Test previews Original/Modified requests and the destination, permits a temporary target override, and sends a real request only when Run is pressed.
 - Router Test now embeds Burp's native HTTP request and response editors in equal-width panes. Original is editable; Modified and Response are read only.
 - Request Match & Replace clarifies that Name is used only for header and query parameter edits, and explains each replace mode on hover.
-- Router can optionally map target redirects and cookies back to the client origin; existing route settings retain this option during migration. A failed request transformation drops the request instead of sending a partially modified message.
+- Router can optionally map target redirects and cookies back to the client origin; existing route settings retain this option during migration. A failed request transformation drops the request instead of sending a partially modified message. New routes have it on by default, as before.
 
 ## 0.5.4 — 2026-12-13
 

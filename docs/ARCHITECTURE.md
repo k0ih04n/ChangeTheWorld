@@ -1,4 +1,4 @@
-# Architecture — Unreleased
+# Architecture — v0.5.5
 
 ## Components
 

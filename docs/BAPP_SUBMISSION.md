@@ -38,7 +38,7 @@ https://github.com/nquangit/ChangeTheWorld
 
 ### Version number
 
-0.5.4
+0.5.5
 
 ### Select additional compatible products and features
 
