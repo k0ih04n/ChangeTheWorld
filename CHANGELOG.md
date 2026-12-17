@@ -2,6 +2,8 @@
 
 ## 0.5.5 — 2026-12-17
 
+Thanks to [@k0ih04n](https://github.com/k0ih04n) for this release ([#4](https://github.com/nquangit/ChangeTheWorld/pull/4)).
+
 - Added a Settings tab after Offline with project Export/Import dialogs. Exports can select individual Mock rules, Router profiles and routes, workspaces, Offline collections with snapshots, and local files.
 - Removed the superseded library and Mock JSON import/export commands.
 - Project import adds by default, offers Override per component, imports Mock rules disabled, and preserves the active settings unless explicitly requested.

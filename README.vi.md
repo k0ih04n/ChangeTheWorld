@@ -162,6 +162,10 @@ Test chạy không cần Burp, nhưng không chứng minh được tương thíc
 - [Changelog](CHANGELOG.md)
 - [Hồ sơ submit BApp Store](docs/BAPP_SUBMISSION.md)
 
+## Người đóng góp
+
+- [@k0ih04n](https://github.com/k0ih04n): Match & Replace cho request trong Router, tab Router Test và export/import project ([#4](https://github.com/nquangit/ChangeTheWorld/pull/4), 0.5.5)
+
 ## Giấy phép
 
 [MIT](LICENSE)

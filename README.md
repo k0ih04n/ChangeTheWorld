@@ -208,6 +208,10 @@ Tests run without Burp. They exercise matching, file updates/binary/unreadable c
 - [Changelog](CHANGELOG.md)
 - [BApp Store submission](docs/BAPP_SUBMISSION.md)
 
+## Contributors
+
+- [@k0ih04n](https://github.com/k0ih04n): Router request Match & Replace, Router Test and project export/import ([#4](https://github.com/nquangit/ChangeTheWorld/pull/4), 0.5.5)
+
 ## License
 
 [MIT](LICENSE)
