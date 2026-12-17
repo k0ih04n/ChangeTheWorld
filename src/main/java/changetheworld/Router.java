@@ -8,6 +8,7 @@ import com.google.gson.*;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.regex.Pattern;
 
@@ -33,11 +34,12 @@ public final class Router {
       String active,
       Map<String, List<Route>> profiles,
       List<String> tools) {
-    public static final int SCHEMA_VERSION = 1;
+    public static final int SCHEMA_VERSION = 3;
 
     public Config {
-      if (schemaVersion != SCHEMA_VERSION)
+      if (schemaVersion < 1 || schemaVersion > SCHEMA_VERSION)
         throw new IllegalArgumentException("Unsupported router schema");
+      schemaVersion = SCHEMA_VERSION;
       Map<String, List<Route>> copy = new LinkedHashMap<>();
       if (profiles != null)
         profiles.forEach(
@@ -47,7 +49,9 @@ public final class Router {
                 throw new IllegalArgumentException("Profile name must be 1..64 characters");
               if (copy.containsKey(key))
                 throw new IllegalArgumentException("Duplicate profile " + key);
-              List<Route> list = routes == null ? List.of() : List.copyOf(routes);
+              List<Route> list = routes == null ? List.of()
+                  : routes.stream().map(route -> Objects.requireNonNull(route, "Route")
+                      .migrateLegacyPath()).toList();
               if (list.size() > 200)
                 throw new IllegalArgumentException("A profile allows at most 200 routes");
               Set<UUID> ids = new HashSet<>();
@@ -104,6 +108,29 @@ public final class Router {
           throw new IllegalArgumentException("Trailing JSON content");
         if (tree == null || !tree.isJsonObject())
           throw new IllegalArgumentException("Empty router configuration");
+        JsonObject root = tree.getAsJsonObject();
+        int schema = root.get("schemaVersion").getAsInt();
+        if (schema < 1 || schema > SCHEMA_VERSION)
+          throw new IllegalArgumentException("Unsupported router schema");
+        if (schema < SCHEMA_VERSION) {
+          JsonObject profiles = root.getAsJsonObject("profiles");
+          if (profiles != null)
+            for (var profile : profiles.entrySet())
+              for (JsonElement routeElement : profile.getValue().getAsJsonArray()) {
+                JsonArray transforms = routeElement.getAsJsonObject().getAsJsonArray("transforms");
+                if (transforms == null) continue;
+                for (JsonElement transformElement : transforms) {
+                  JsonObject transform = transformElement.getAsJsonObject();
+                  JsonElement oldAction = transform.remove("action");
+                  if (oldAction != null && !transform.has("actions")) {
+                    JsonArray actions = new JsonArray();
+                    actions.add(oldAction);
+                    transform.add("actions", actions);
+                  }
+                }
+              }
+          root.addProperty("schemaVersion", SCHEMA_VERSION);
+        }
         Config result = JSON.fromJson(tree, Config.class);
         if (result == null) throw new IllegalArgumentException("Empty router configuration");
         return result;
@@ -113,7 +140,7 @@ public final class Router {
     }
   }
 
-  /** What a route did to one request; kept until its response to undo host-bound headers. */
+  /** Destination selected for one request. */
   public record Applied(
       Route route,
       String fromScheme,
@@ -129,6 +156,11 @@ public final class Router {
     boolean changesOrigin() {
       return !fromScheme.equals(toScheme) || !fromHost.equalsIgnoreCase(toHost) || fromPort != toPort;
     }
+  }
+
+  /** A matched route could not safely construct its modified request. */
+  public static final class TransformFailure extends RuntimeException {
+    TransformFailure(String message, Throwable cause) { super(message, cause); }
   }
 
   private record Snapshot(Config config, List<Rule.Compiled> routes, Set<ToolType> tools) {}
@@ -221,12 +253,36 @@ public final class Router {
 
   /** Re-targets the request. Burp does not rewrite Host itself (spike P0, A1). */
   public static HttpRequest apply(HttpRequest request, Applied applied) {
+    return apply(request, applied, ignored -> {});
+  }
+
+  public static HttpRequest apply(HttpRequest request, Applied applied, Consumer<String> skipped) {
     Route route = applied.route();
-    HttpRequest result =
-        request.withService(
-            HttpService.httpService(applied.toHost(), applied.toPort(), applied.toScheme().equals("https")));
-    String path = targetPath(route, request.path());
-    if (!path.equals(request.path())) result = result.withPath(path);
+    HttpRequest result = request;
+    try {
+      String path = targetPath(route, request.path());
+      if (!path.equals(request.path())) result = result.withPath(path);
+      for (RequestTransform transform : route.transforms())
+        if (transform.matches(result))
+          for (int i = 0; i < transform.actions().size(); i++) {
+            RequestTransform.Action action = transform.actions().get(i);
+            try {
+              String reason = transform.skipReason(result, action);
+              if (reason != null)
+                skipped.accept(transform.name() + " replace #" + (i + 1) + ": " + reason);
+              else result = transform.apply(result, action);
+            } catch (RuntimeException e) {
+              throw new TransformFailure(
+                  "Rule " + transform.name() + " replace #" + (i + 1) + " failed", e);
+            }
+          }
+    } catch (TransformFailure e) {
+      throw e;
+    } catch (RuntimeException e) {
+      throw new TransformFailure("Request transform failed", e);
+    }
+    result = result.withService(
+        HttpService.httpService(applied.toHost(), applied.toPort(), applied.toScheme().equals("https")));
     if (route.hostHeader() == Route.HostHeader.TARGET && applied.changesOrigin()) {
       String host = authority(applied.toScheme(), applied.toHost(), applied.toPort());
       result = result.hasHeader("Host") ? result.withUpdatedHeader("Host", host) : result.withAddedHeader("Host", host);
@@ -238,7 +294,7 @@ public final class Router {
     return result;
   }
 
-  /** Maps target-bound redirect and cookie headers back to the host the client asked for. */
+  /** Maps target-bound redirects and cookies back to the origin requested by the client. */
   public static HttpResponse rewrite(HttpResponse response, Applied applied) {
     if (!applied.route().rewriteResponse()) return response;
     var headers = response.headers();
@@ -276,10 +332,21 @@ public final class Router {
       prefix = origin(applied.fromScheme(), applied.fromHost(), applied.fromPort());
       rest = value.substring(target.length());
     } else if (!value.startsWith("/") || value.startsWith("//")) return value;
-    Route route = applied.route();
-    // shortcut: path is mapped back only for a non-empty replacement prefix; add reverse rules if needed.
-    if (!route.pathTo().isEmpty() && rest.startsWith(route.pathTo()))
-      rest = route.pathFrom() + rest.substring(route.pathTo().length());
+    // The old path-prefix setting migrates into a request transform. Reverse simple prefix edits
+    // in reverse execution order so redirects still lead back to the client-visible path.
+    List<RequestTransform> transforms = applied.route().transforms();
+    for (int i = transforms.size() - 1; i >= 0; i--) {
+      RequestTransform transform = transforms.get(i);
+      if (!transform.enabled()) continue;
+      List<RequestTransform.Action> actions = transform.actions();
+      for (int j = actions.size() - 1; j >= 0; j--) {
+        RequestTransform.Action action = actions.get(j);
+        if (action.field() != RequestTransform.Field.PATH
+            || action.mode() != RequestTransform.Mode.PREFIX || action.replacement().isEmpty()) continue;
+        if (rest.startsWith(action.replacement()))
+          rest = action.find() + rest.substring(action.replacement().length());
+      }
+    }
     return prefix + rest;
   }
 

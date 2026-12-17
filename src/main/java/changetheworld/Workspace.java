@@ -53,6 +53,8 @@ public final class Workspace implements AutoCloseable {
   private volatile CollectionsPanel collections;
   private volatile RouterPanel routes;
   private volatile WorkspaceBar bar;
+  private volatile javax.swing.JTabbedPane tabs;
+  private volatile SettingsPanel settings;
   private volatile Profiles.Library profiles = Profiles.Library.empty();
 
   public Workspace(MontoyaApi api) {
@@ -73,7 +75,7 @@ public final class Workspace implements AutoCloseable {
       candidate = new ProjectStore(api.persistence().extensionData());
     } catch (RuntimeException e) {
       diagnostics.message(
-          "Project persistence unavailable; session only. Export JSON before unloading.", true);
+          "Project persistence unavailable; session only. Export a project package before unloading.", true);
     }
     store = candidate;
     ReplayStore replayStore = null;
@@ -135,7 +137,7 @@ public final class Workspace implements AutoCloseable {
           onEdt(
               () -> {
                 panel = new MainPanel(this);
-                var tabs = new javax.swing.JTabbedPane();
+                tabs = new javax.swing.JTabbedPane();
                 tabs.addTab("Mock", panel);
                 tabs.setToolTipTextAt(0, "Replace responses with inline text, a local file or a raw response.");
                 routes = new RouterPanel(this);
@@ -145,19 +147,13 @@ public final class Workspace implements AutoCloseable {
                 tabs.addTab("Offline", collections);
                 tabs.setToolTipTextAt(2, "Record responses and replay them without the server.");
                 bar = new WorkspaceBar(this);
-                // Settings live in Burp's own Settings window (Extensions section), not in the tab.
-                SettingsPanel settings = new SettingsPanel(this, panel, bar::reload);
+                settings = new SettingsPanel(this, panel, bar::reload);
                 settings.addHierarchyListener(e -> {
                   if ((e.getChangeFlags() & java.awt.event.HierarchyEvent.SHOWING_CHANGED) != 0
                       && settings.isShowing()) settings.refresh();
                 });
-                api.userInterface().applyThemeToComponent(settings);
-                api.userInterface().registerSettingsPanel(new burp.api.montoya.ui.settings.SettingsPanel() {
-                  @Override public javax.swing.JComponent uiComponent() { return settings; }
-                  @Override public java.util.Set<String> keywords() {
-                    return java.util.Set.of("ChangeTheWorld", "mock", "replay", "offline", "workspace", "library");
-                  }
-                });
+                tabs.addTab("Settings", settings);
+                tabs.setToolTipTextAt(3, "Export or import project data and view storage settings.");
                 var root = tabRow(tabs, bar);
                 api.userInterface().applyThemeToComponent(root);
                 panel.applyEditorTheme();
@@ -181,7 +177,7 @@ public final class Workspace implements AutoCloseable {
               store.save(config);
             } catch (RuntimeException e) {
               diagnostics.message(
-                  "Project save failed; configuration remains active in memory. Export JSON for"
+                  "Project save failed; configuration remains active in memory. Export a project package for"
                       + " backup.",
                   true);
             }
@@ -257,20 +253,6 @@ public final class Workspace implements AutoCloseable {
     diagnostics.message("Workspace " + profile.name() + ": " + profile.summary(), false);
   }
 
-  /** Replaces mock rules, router settings and workspaces from a library file. EDT. */
-  public void importLibrary(Profiles.Export library, Runnable onEdtDone) {
-    apply(
-        library::mock,
-        applied -> {
-          if (panel != null) panel.externalChange(applied);
-        },
-        error -> diagnostics.message("Library mock rules rejected: " + error, true));
-    updateRouter(library.router());
-    if (routes != null) routes.reload();
-    saveProfiles(library.workspaces());
-    onEdt(onEdtDone);
-  }
-
   /** Activates a router configuration now and saves it in the project off the EDT. */
   public void updateRouter(Router.Config config) {
     synchronized (activationLock) {
@@ -327,7 +309,7 @@ public final class Workspace implements AutoCloseable {
                   store.save(config);
                 } catch (RuntimeException e) {
                   diagnostics.message(
-                      "Project save failed; configuration remains active in memory. Export JSON"
+                      "Project save failed; configuration remains active in memory. Export a project package"
                           + " for backup.",
                       true);
                 }
@@ -391,14 +373,14 @@ public final class Workspace implements AutoCloseable {
     recorder.execute(task); // the task releases its byte budget itself, so it always runs
   }
 
-  /** Opens Burp's Settings window, where the extension's settings panel is registered. */
+  /** Opens this extension's Settings tab. */
   void openSettings() {
-    try {
-      api.userInterface().openSettingsWindow();
-    } catch (RuntimeException e) {
-      diagnostics.message("Could not open Burp's Settings window", true);
-    }
+    if (tabs != null && settings != null) tabs.setSelectedComponent(settings);
   }
+
+  void mockChanged(Configuration config) { if (panel != null) panel.externalChange(config); }
+  void routerChanged() { if (routes != null) routes.reload(); }
+  void offlineChanged() { if (collections != null) collections.loadSettings(); }
 
   public void onEdt(Runnable task) {
     SwingUtilities.invokeLater(

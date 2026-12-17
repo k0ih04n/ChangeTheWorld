@@ -82,7 +82,7 @@ final class WorkspaceBar extends JPanel {
     JPopupMenu popup = new JPopupMenu();
     ButtonGroup group = new ButtonGroup();
     for (Profiles.Profile p : library.profiles()) {
-      // profile names can come from an imported library file
+      // profile names can come from an imported project package
       JRadioButtonMenuItem item = UiTheme.noHtml(new JRadioButtonMenuItem());
       item.setText(p.name());
       item.setSelected(p.name().equals(library.active()));
@@ -93,7 +93,7 @@ final class WorkspaceBar extends JPanel {
     }
     if (!library.profiles().isEmpty()) popup.addSeparator();
     popup.add(MenuGroup.CREATE.style(item("Save current as…", this::saveAs)));
-    popup.add(item("Settings (library, storage, diagnostics)…", work::openSettings));
+    popup.add(item("Settings (project transfer, storage, diagnostics)…", work::openSettings));
     String active = library.active();
     if (!active.isEmpty()) {
       popup.add(item("Update “" + active + "” from current settings", this::update));
@@ -117,7 +117,7 @@ final class WorkspaceBar extends JPanel {
     JMenu burpMenu = new JMenu("ChangeTheWorld");
     ButtonGroup group = new ButtonGroup();
     for (Profiles.Profile p : library.profiles()) {
-      // profile names can come from an imported library file
+      // profile names can come from an imported project package
       JRadioButtonMenuItem item = UiTheme.noHtml(new JRadioButtonMenuItem());
       item.setText(p.name());
       item.setSelected(p.name().equals(library.active()));

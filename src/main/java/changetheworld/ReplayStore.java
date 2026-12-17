@@ -179,6 +179,43 @@ final class ReplayStore {
     return list;
   }
 
+  /** Imports a frozen snapshot without changing the collection's current recordings. */
+  synchronized void importSnapshot(String collection, String name, boolean auto,
+      List<Replay.Exchange> exchanges, java.util.function.Function<String, byte[]> bytes) {
+    Coll c = get(collection);
+    Map<String, Replay.Exchange> imported = new HashMap<>();
+    for (Replay.Exchange e : exchanges) {
+      byte[] raw = bytes.apply(e.responseHash());
+      if (raw == null || !sha256(raw).equals(e.responseHash()))
+        throw new IllegalArgumentException("Snapshot response missing or corrupt");
+      if (!blobSizes.containsKey(e.responseHash())) {
+        byte[] gz = gzip(raw);
+        if (used + gz.length > quota) throw new Replay.QuotaExceeded("Offline quota exceeded");
+        blobs.setByteArray(e.responseHash(), burp.api.montoya.core.ByteArray.byteArray(gz));
+        blobSizes.put(e.responseHash(), (long) gz.length);
+        used += gz.length;
+      }
+      String importedId = UUID.randomUUID().toString();
+      imported.put(importedId, new Replay.Exchange(importedId, e.method(), e.scheme(), e.host(),
+          e.port(), e.path(), e.requestBodyHash(), e.status(), e.contentType(), e.size(),
+          e.responseHash(), e.recordedAt(), e.source()));
+    }
+    lastSnapshot = Math.max(System.currentTimeMillis(), lastSnapshot + 1);
+    String id = UUID.randomUUID().toString();
+    Snap s = new Snap(id, c.key, name, lastSnapshot, auto, imported);
+    PersistedObject obj = child(data, "s." + id);
+    obj.setString("coll", c.key);
+    obj.setString("name", name);
+    obj.setLong("createdAt", s.createdAt);
+    obj.setBoolean("auto", auto);
+    for (Replay.Exchange e : imported.values()) {
+      obj.setString("e." + e.id(), GSON.toJson(e));
+      refs.merge(e.responseHash(), 1, Integer::sum);
+    }
+    snaps.put(id, s);
+    pruneAutos(c);
+  }
+
   /** Auto-snapshots the collection as "Before restore", then makes it equal to the snapshot. */
   synchronized void restore(String collection, String snapshotId) {
     Coll c = get(collection);
@@ -348,6 +385,15 @@ final class ReplayStore {
 
   long quota() {
     return quota;
+  }
+
+  /** Conservative quota check before a project import changes any collection. */
+  synchronized void checkImportSpace(Map<String, byte[]> responses) {
+    long required = used;
+    for (var entry : responses.entrySet()) if (!blobSizes.containsKey(entry.getKey())) {
+      required += gzip(entry.getValue()).length;
+      if (required > quota) throw new Replay.QuotaExceeded("Offline project import exceeds storage quota");
+    }
   }
 
   private void removeEntry(Coll c, Replay.Exchange e) {

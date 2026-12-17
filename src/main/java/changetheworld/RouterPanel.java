@@ -37,18 +37,18 @@ final class RouterPanel extends JPanel {
   private final RouteModel model = new RouteModel();
   private final JTable table = UiTheme.noHtml(EmptyHint.table(model, "Right-click to add a route"));
   private final JTextField name = new JTextField(), host = new JTextField(), path = new JTextField(),
-      ports = new JTextField(), methods = new JTextField(), target = new JTextField(),
-      pathFrom = new JTextField(), pathTo = new JTextField(), testUrl = new JTextField();
+      ports = new JTextField(), methods = new JTextField(), target = new JTextField();
   private final JComboBox<Rule.HostMode> hostMode = new JComboBox<>(Rule.HostMode.values());
   private final JComboBox<Rule.PathMode> pathMode = new JComboBox<>(Rule.PathMode.values());
   private final JComboBox<String> protocol = new JComboBox<>(new String[] {"any", "http", "https"});
   private final JComboBox<Route.HostHeader> hostHeader =
       new JComboBox<>(Route.HostHeader.values());
   private final JCheckBox stripAuth = new JCheckBox("Strip Authorization and Cookie");
-  private final JCheckBox rewrite = new JCheckBox("Rewrite Location and Set-Cookie back", true);
+  private final JCheckBox rewriteResponse = new JCheckBox("Rewrite redirects and cookies to client host");
   private final JCheckBox inScope = new JCheckBox("Only in Target scope");
-  private final JLabel error = new JLabel(" "), targetError = new JLabel(" "),
-      testResult = new JLabel(" ");
+  private final JLabel error = new JLabel(" "), targetError = new JLabel(" ");
+  private final RequestTransformPanel transforms = new RequestTransformPanel();
+  private RouterTestPanel testPanel;
   /** Route the form edits; null while composing a new one. */
   private UUID editing;
   private boolean loading;
@@ -114,19 +114,9 @@ final class RouterPanel extends JPanel {
     split.setDividerLocation(440);
     add(split, BorderLayout.CENTER);
 
-    JPanel test = new JPanel(new BorderLayout(6, 0));
-    test.add(new JLabel("Test URL"), BorderLayout.WEST);
-    test.add(testUrl, BorderLayout.CENTER);
-    testUrl.setColumns(30);
-    testUrl.setToolTipText("Press Enter to see which route applies");
-    testUrl.addActionListener(e -> test());
-    JPanel bottom = new JPanel(new BorderLayout(8, 0));
-    bottom.add(test, BorderLayout.WEST);
-    bottom.add(testResult, BorderLayout.CENTER);
-    add(bottom, BorderLayout.SOUTH);
-
     load(work.router.config());
-    show(null);
+    if (model.routes.isEmpty()) show(null);
+    else table.setRowSelectionInterval(0, 0);
   }
 
   private JComponent form() {
@@ -138,16 +128,16 @@ final class RouterPanel extends JPanel {
 
     JPanel send = section("Send to");
     row[0] = 0;
-    addRow(send, row, "Target", target);
+    JButton editTarget = new JButton("✎");
+    editTarget.setToolTipText("Configure target details");
+    editTarget.addActionListener(e -> {
+      String edited = TargetEditor.edit(this, target.getText());
+      if (edited != null) target.setText(edited);
+    });
+    addRow(send, row, "Target", pair(target, editTarget));
     addRow(send, row, "", targetError);
-    JPanel prefix = new JPanel(new GridLayout(1, 0, 4, 0));
-    prefix.add(pathFrom);
-    prefix.add(pathTo);
-    addRow(send, row, "Rewrite path", prefix);
     target.setToolTipText("scheme://host:port; any part left out keeps the original"
         + " (e.g. https://, uat.example, :8443)");
-    pathFrom.setToolTipText("Prefix to replace, e.g. /api/v1/");
-    pathTo.setToolTipText("Replacement, e.g. /v2/; empty removes the prefix");
     target.getDocument().addDocumentListener(new DocumentListener() {
       @Override public void insertUpdate(DocumentEvent e) { checkTarget(); }
       @Override public void removeUpdate(DocumentEvent e) { checkTarget(); }
@@ -162,27 +152,26 @@ final class RouterPanel extends JPanel {
     addRow(advanced, row, "", inScope);
     addRow(advanced, row, "Host header", hostHeader);
     addRow(advanced, row, "", stripAuth);
-    addRow(advanced, row, "", rewrite);
     stripAuth.setToolTipText("Avoid sending one environment's credentials to another");
-    advanced.setVisible(false);
-    JButton toggle = new JButton("Advanced ▸");
-    toggle.setBorderPainted(false);
-    toggle.setContentAreaFilled(false);
-    toggle.setHorizontalAlignment(SwingConstants.LEFT);
-    toggle.addActionListener(e -> {
-      advanced.setVisible(!advanced.isVisible());
-      toggle.setText(advanced.isVisible() ? "Advanced ▾" : "Advanced ▸");
-      advanced.revalidate();
+    addRow(advanced, row, "", rewriteResponse);
+    rewriteResponse.setToolTipText("Map Location and Content-Location back to the client host; adjust Set-Cookie Domain and Secure");
+    JPanel advancedPage = new JPanel(new BorderLayout(0, 6));
+    advancedPage.add(advanced, BorderLayout.NORTH);
+    advancedPage.add(transforms, BorderLayout.CENTER);
+    testPanel = new RouterTestPanel(work, () -> {
+      int index = indexOf(editing);
+      return fromForm(index < 0 ? null : model.routes.get(index));
     });
+    JTabbedPane details = new JTabbedPane();
+    details.addTab("Advanced", new JScrollPane(advancedPage));
+    details.addTab("Test", testPanel);
 
     JPanel fields = new JPanel();
     fields.setLayout(new BoxLayout(fields, BoxLayout.Y_AXIS));
-    for (JComponent c : List.of(match, send, toggle, advanced)) {
+    for (JComponent c : List.of(match, send)) {
       c.setAlignmentX(LEFT_ALIGNMENT);
       fields.add(c);
     }
-    JPanel north = new JPanel(new BorderLayout());
-    north.add(fields, BorderLayout.NORTH);
 
     JButton discard = new JButton("Discard");
     discard.addActionListener(e -> discard());
@@ -197,7 +186,8 @@ final class RouterPanel extends JPanel {
     foot.add(buttons, BorderLayout.EAST);
 
     JPanel form = new JPanel(new BorderLayout(0, 4));
-    form.add(new JScrollPane(north), BorderLayout.CENTER);
+    form.add(fields, BorderLayout.NORTH);
+    form.add(details, BorderLayout.CENTER);
     form.add(foot, BorderLayout.SOUTH);
     form.getInputMap(WHEN_ANCESTOR_OF_FOCUSED_COMPONENT)
         .put(RowActions.menuShortcut(KeyEvent.VK_S, 0), "ctw.routeSave");
@@ -280,7 +270,7 @@ final class RouterPanel extends JPanel {
     return (scheme.isEmpty() ? "" : scheme + "://") + host + (port > 0 ? ":" + port : "");
   }
 
-  private static String formatTarget(Route r) {
+  static String formatTarget(Route r) {
     return formatTarget(r.targetScheme(), r.targetHost(), r.targetPort());
   }
 
@@ -487,11 +477,11 @@ final class RouterPanel extends JPanel {
     methods.setText(has ? r.methods() : "*");
     inScope.setSelected(has && r.inScopeOnly());
     target.setText(has ? formatTarget(r) : "");
-    pathFrom.setText(has ? r.pathFrom() : "");
-    pathTo.setText(has ? r.pathTo() : "");
+    transforms.setTransforms(has ? r.transforms() : List.of());
     hostHeader.setSelectedItem(has ? r.hostHeader() : Route.HostHeader.TARGET);
     stripAuth.setSelected(has && r.stripAuth());
-    rewrite.setSelected(!has || r.rewriteResponse());
+    rewriteResponse.setSelected(has && r.rewriteResponse());
+    if (testPanel != null) testPanel.setRoute(r);
     error.setText(" ");
   }
 
@@ -504,9 +494,9 @@ final class RouterPanel extends JPanel {
         (Rule.HostMode) hostMode.getSelectedItem(), ports.getText(), methods.getText(),
         path.getText(), (Rule.PathMode) pathMode.getSelectedItem(),
         base == null ? List.of() : base.conditions(), inScope.isSelected(),
-        t.scheme(), t.host(), t.port(), pathFrom.getText(), pathTo.getText(),
+        t.scheme(), t.host(), t.port(), "", "",
         (Route.HostHeader) hostHeader.getSelectedItem(), stripAuth.isSelected(),
-        rewrite.isSelected());
+        rewriteResponse.isSelected(), transforms.transforms());
   }
 
   // ---- route actions -----------------------------------------------------------------------
@@ -585,19 +575,11 @@ final class RouterPanel extends JPanel {
     else editing = before;
   }
 
-  private void test() {
-    try {
-      testResult.setText(work.router.explain(testUrl.getText()));
-    } catch (RuntimeException e) {
-      testResult.setText(e.getMessage());
-    }
-  }
-
   private static Route copyOf(Route r, String newName) {
     return new Route(UUID.randomUUID(), r.enabled(), newName, r.protocol(), r.host(), r.hostMode(),
         r.ports(), r.methods(), r.path(), r.pathMode(), r.conditions(), r.inScopeOnly(),
         r.targetScheme(), r.targetHost(), r.targetPort(), r.pathFrom(), r.pathTo(),
-        r.hostHeader(), r.stripAuth(), r.rewriteResponse());
+        r.hostHeader(), r.stripAuth(), r.rewriteResponse(), r.transforms());
   }
 
   /** Adds a route from the traffic menu to the active profile and selects it. */

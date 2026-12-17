@@ -1,7 +1,6 @@
 package changetheworld;
 
 import com.google.gson.*;
-import java.nio.charset.StandardCharsets;
 import java.util.*;
 
 /**
@@ -10,7 +9,6 @@ import java.util.*;
  * no rules, routes or recordings.
  */
 public final class Profiles {
-  public static final int MAX_JSON = 48 * 1024 * 1024;
   private static final Gson JSON =
       new GsonBuilder().setStrictness(Strictness.STRICT).setPrettyPrinting().disableHtmlEscaping()
           .create();
@@ -137,43 +135,4 @@ public final class Profiles {
     }
   }
 
-  /** Everything except recordings (those travel as .ctw.zip bundles), for reuse across projects. */
-  public record Export(Configuration mock, Router.Config router, Library workspaces) {}
-
-  public static String exportJson(Export export) {
-    JsonObject root = new JsonObject();
-    root.addProperty("format", "ctw-library");
-    root.addProperty("version", 1);
-    root.add("mock", JsonParser.parseString(export.mock().toJson()));
-    root.add("router", JsonParser.parseString(export.router().toJson()));
-    root.add("workspaces", JsonParser.parseString(export.workspaces().toJson()));
-    String json = JSON.toJson(root);
-    if (json.getBytes(StandardCharsets.UTF_8).length > MAX_JSON)
-      throw new IllegalArgumentException("Library exceeds 48 MiB");
-    return json;
-  }
-
-  /** Validates every part with its module's own parser before anything is applied. */
-  public static Export importJson(String json) {
-    if (json == null || json.length() > MAX_JSON)
-      throw new IllegalArgumentException("Invalid library size");
-    JsonObject root;
-    try {
-      JsonElement tree = JsonParser.parseString(json);
-      if (!tree.isJsonObject()) throw new IllegalArgumentException("Not a library");
-      root = tree.getAsJsonObject();
-    } catch (JsonParseException e) {
-      throw new IllegalArgumentException("Invalid library JSON", e);
-    }
-    if (!root.has("format") || !"ctw-library".equals(root.get("format").getAsString())
-        || !root.has("version") || root.get("version").getAsInt() != 1)
-      throw new IllegalArgumentException("Not a ChangeTheWorld library file");
-    for (String part : List.of("mock", "router", "workspaces"))
-      if (!root.has(part) || !root.get(part).isJsonObject())
-        throw new IllegalArgumentException("Library is missing " + part);
-    return new Export(
-        Configuration.fromJson(root.get("mock").toString()),
-        Router.Config.fromJson(root.get("router").toString()),
-        Library.fromJson(root.get("workspaces").toString()));
-  }
 }

@@ -1,4 +1,4 @@
-# ChangeTheWorld: Mock & Replay 0.5.4
+# ChangeTheWorld: Mock & Replay
 
 [English](README.md) · **Tiếng Việt**
 
@@ -19,11 +19,11 @@ Cần JDK 21+, Maven 3.9+ và mạng tới Maven Central ở lần build đầu.
 mvn clean verify
 ```
 
-Nạp **`target/ChangeTheWorld-0.5.4.jar`** qua **Extensions → Installed → Add → Java → Select file**, hoặc tải jar từ trang [Releases](https://github.com/nquangit/ChangeTheWorld/releases). Dùng jar đã shade, **không** dùng `original-ChangeTheWorld-0.5.4.jar`. Montoya không đóng gói vào jar. Gson và RSyntaxTextArea được đóng gói sẵn ở package riêng nên không phải cài thêm gì.
+Nạp **`target/ChangeTheWorld-0.5.4.jar`** qua **Extensions → Installed → Add → Java → Select file**. Dùng jar đã shade, **không** dùng `original-ChangeTheWorld-0.5.4.jar`. Montoya không đóng gói vào jar. Gson và RSyntaxTextArea được đóng gói sẵn ở package riêng nên không phải cài thêm gì.
 
 ## Rule và cách match
 
-Mở tab **ChangeTheWorld**. Bấm thêm rule, sửa form bên phải rồi bấm **Save**. **Discard** khôi phục bản đã lưu (hoặc reset bản nháp mới). Đổi rule đang chọn khi còn sửa dở sẽ được hỏi trước khi bỏ thay đổi. Rule nhân bản là bản nháp cho tới khi Save. Menu **Actions** phía trên danh sách dùng để nhân bản, bật/tắt, di chuyển hoặc xoá rule. Công tắc bật/tắt toàn cục có hiệu lực ngay. Debug và import/export JSON nằm trong **Options**.
+Mở tab **ChangeTheWorld**. Bấm thêm rule, sửa form bên phải rồi bấm **Save**. **Discard** khôi phục bản đã lưu (hoặc reset bản nháp mới). Đổi rule đang chọn khi còn sửa dở sẽ được hỏi trước khi bỏ thay đổi. Rule nhân bản là bản nháp cho tới khi Save. Menu **Actions** phía trên danh sách dùng để nhân bản, bật/tắt, di chuyển hoặc xoá rule. Công tắc bật/tắt toàn cục có hiệu lực ngay. Export/Import project nằm trong tab **Settings**.
 
 Mỗi dòng rule hiển thị trạng thái bật, tên, methods, host/ports, path, kiểu override, số điều kiện và số lần thay thành công. Gõ vào ô lọc để lọc theo tên, host, path, methods hoặc ports. Bấm checkbox **On** để bật/tắt rule. **Ctrl+N** tạo rule mới; khi danh sách đang focus thì **Ctrl+D** nhân bản và **Delete** xoá (có xác nhận). Dòng đang sửa có dấu **●** khi còn thay đổi chưa lưu. Save kiểm tra và kích hoạt ở luồng nền; trong lúc đó các thao tác sửa bị khoá, lỗi validate hiện ngay trên form.
 
@@ -68,14 +68,14 @@ Kết nối trình duyệt → Burp và chứng chỉ HTTPS vẫn phải hoạt 
 
 ## Router, Offline và Workspace (0.4.0)
 
-- **Router**: chuyển request khớp sang host, scheme, port hoặc tiền tố path khác, đi qua chính HTTP stack của Burp. Header `Host` tự đổi theo đích. `Location` và `Set-Cookie` được đổi về host gốc. Mặc định chỉ áp cho Proxy; có thể tick thêm Repeater, Intruder, Scanner.
+- **Router**: chuyển request khớp sang host, scheme hoặc port khác, đi qua chính HTTP stack của Burp. Header `Host` mặc định đổi theo đích. Mỗi route có nhiều rule **Request Match & Replace** chạy theo thứ tự; mỗi rule hỗ trợ nhiều điều kiện trên path, method, host, protocol, port, header, query param hoặc body và tối đa 32 Replace chạy lần lượt. Điều kiện của mỗi rule được kiểm tra một lần; Replace sau nhận request đã được Replace trước sửa. Tab **Test** dùng editor HTTP gốc của Burp: Original sửa được, Modified chỉ đọc và cho xem trước request cùng đích gửi; Response chỉ đọc ở cột rộng bằng Request. Bấm **Run** để gửi request thật và xem response. Tùy chọn Rewrite redirects and cookies giúp ánh xạ Location, Content-Location và cookie từ target về host client. Mặc định chỉ áp cho Proxy; có thể tick thêm Repeater, Intruder, Scanner. Nếu biến đổi request lỗi, request bị dừng và ghi diagnostics.
 - **Offline**: lưu response vào collection ngay trong project, lấy từ Proxy history, file HAR hoặc menu chuột phải. Các chế độ:
   - Strict: không bao giờ ra mạng; request chưa ghi nhận 504 và vào danh sách Missing.
   - Hybrid: request chưa ghi thì đi lên server và được ghi lại.
   - Record: luôn lên server và cập nhật bản ghi.
 
   Ngoài ra có snapshot và khôi phục, so sánh hai bản bằng Comparer, sửa bằng IDE (mỗi lần lưu là áp ngay), export/import `.ctw.zip`. "Go offline" ghim các host đã ghi trong hostname overrides.
-- **Workspace**: thanh trên cùng và menu ChangeTheWorld của Burp chuyển cả Mock, Route và Offline bằng một lần chọn. "Export library" mang rule, route và workspace sang project khác.
+- **Workspace**: thanh trên cùng và menu ChangeTheWorld của Burp chuyển cả Mock, Route và Offline bằng một lần chọn. Tab **Settings** cạnh Offline có Export/Import project dạng `.ctw-project.zip`, cho chọn từng Mock rule và Route; Import mặc định thêm, có Override riêng theo nhóm. Gói project gồm cả bản ghi và snapshot Offline, cùng file cục bộ nếu chọn.
 - Proxy history có ghi chú `CTW mock …`, `CTW route …`, `CTW replay …`.
 
 Chi tiết đầy đủ ở README.md tiếng Anh.
@@ -139,7 +139,7 @@ Export body hỗ trợ identity, gzip và deflate (zlib), có giới hạn kích
 
 Rule, thứ tự, đường dẫn file, nội dung và trạng thái được lưu qua `api.persistence().extensionData()` theo schema có phiên bản (hiện là schema 3, thêm các field match nâng cao và điều kiện). Schema 1 và 2 được migrate tự động với ý nghĩa không đổi: rule cũ giữ chế độ upstream, EXACT/REGEX chuyển thành host mode và path mode tương ứng. Bản extension cũ không đọc được schema mới hơn, nên hãy export bản sao lưu trước khi nâng cấp nếu có thể phải hạ cấp. Rule không bao giờ lưu vào global preferences.
 
-Có file project Burp thì cấu hình thuộc project đó. Không có thì Montoya giữ trong bộ nhớ: hãy **Export JSON** trước khi thoát Burp và **Import JSON** để khôi phục. Nội dung export có thể nhạy cảm, hãy chọn nơi lưu phù hợp.
+Có file project Burp thì cấu hình thuộc project đó. Không có thì Montoya giữ trong bộ nhớ: hãy dùng **Settings → Export project…** trước khi thoát Burp và **Import project…** để khôi phục. Nội dung export có thể nhạy cảm, hãy chọn nơi lưu phù hợp.
 
 Panel activity giữ 300 sự kiện, gồm thời gian, rule, method, URL đã che giá trị query, kiểu và kết quả. Không log body, header Authorization hay cookie. Số lần khớp và activity chỉ tồn tại trong phiên.
 
