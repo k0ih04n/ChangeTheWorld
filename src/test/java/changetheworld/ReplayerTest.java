@@ -113,7 +113,8 @@ class ReplayerTest {
     assertInstanceOf(Replayer.Fetch.class, replayer.decide(get("/new"), ToolType.PROXY, () -> new byte[0]));
     queued.forEach(Runnable::run);
     assertInstanceOf(Replayer.Hit.class, replayer.decide(get("/new"), ToolType.PROXY, () -> new byte[0]));
-    assertEquals("record", store.exchanges("shop").getLast().source());
+    assertEquals("record", store.exchanges("shop").stream()
+        .filter(e -> e.path().equals("/new")).findFirst().orElseThrow().source());
   }
 
   @Test
