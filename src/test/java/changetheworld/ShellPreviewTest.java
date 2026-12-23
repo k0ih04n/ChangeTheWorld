@@ -23,6 +23,7 @@ class ShellPreviewTest {
   @Test
   void render() throws Exception {
     Assumptions.assumeTrue(Boolean.getBoolean("ctw.uiPreview"));
+    System.setProperty("flatlaf.animation", "false");
     MontoyaObjectFactory previous = ObjectFactoryLocator.FACTORY;
     MontoyaObjectFactory factory = mock(MontoyaObjectFactory.class);
     when(factory.persistedObject()).thenAnswer(i -> ReplayStoreTest.fake());
@@ -93,50 +94,61 @@ class ShellPreviewTest {
           CollectionsPanel offline = new CollectionsPanel(work);
           tabs.addTab("Offline", offline);
           WorkspaceBar bar = new WorkspaceBar(work);
-          new SettingsPanel(work, mock, bar::reload); // fourth ChangeTheWorld tab
+          tabs.addTab("Settings", new SettingsPanel(work, mock, bar::reload));
           JComponent root = Workspace.tabRow(tabs, bar);
           JPanel frame = new JPanel(new BorderLayout());
           frame.add(root);
-          frame.setSize(1280, 720);
+          int width = Integer.getInteger("ctw.previewWidth", 1280);
+          frame.setSize(width, 720);
           JWindow window = new JWindow();
           window.setContentPane(frame);
-          window.setSize(1280, 720);
+          window.setSize(width, 720);
+          window.setLocation(-20000, -20000);
           window.setVisible(true);
           for (int i = 0; i < tabs.getTabCount(); i++) {
             tabs.setSelectedIndex(i);
             frame.validate();
             frame.doLayout();
             root.doLayout();
-            var image = new java.awt.image.BufferedImage(1280, 720, java.awt.image.BufferedImage.TYPE_INT_RGB);
-            Graphics2D g = image.createGraphics();
-            frame.printAll(g);
-            g.dispose();
-            javax.imageio.ImageIO.write(image, "png",
-                new java.io.File("target/shell-" + tabs.getTitleAt(i).toLowerCase() + ".png"));
+            render(frame, "shell-" + tabs.getTitleAt(i).toLowerCase());
+            if (i == 0) {
+              JTabbedPane mockTabs = nestedTabs(mock);
+              mockTabs.setSelectedIndex(1);
+              frame.validate();
+              render(frame, "shell-mock-match");
+              mockTabs.setSelectedIndex(0);
+              JTabbedPane responseTabs = nestedTabs((Container) mockTabs.getComponentAt(0));
+              responseTabs.setSelectedIndex(1);
+              ((JComboBox<?>) CodeEditorTest.named(mock, "rule.execution"))
+                  .setSelectedItem(Rule.ExecutionMode.IMMEDIATE);
+              frame.validate();
+              render(frame, "shell-mock-headers");
+              responseTabs.setSelectedIndex(0);
+            }
             if (i == 1) {
+              if (Boolean.getBoolean("ctw.toastPreview")) {
+                window.setLocation(20, 20);
+                JTable routes = (JTable) CodeEditorTest.named(routerUi, "routes.table");
+                routes.getModel().setValueAt(false, 0, 0);
+                routes.getModel().setValueAt(true, 1, 0);
+                long visible = java.util.Arrays.stream(window.getOwnedWindows())
+                    .filter(popup -> "changetheworld.toast".equals(popup.getName()) && popup.isShowing()).count();
+                org.junit.jupiter.api.Assertions.assertEquals(1, visible);
+                frame.validate();
+                render(frame, "shell-router-notification");
+                routes.getModel().setValueAt(true, 0, 0);
+                changetheworld.ui.Toast.dismiss();
+                window.setLocation(-20000, -20000);
+              }
               JTabbedPane routerTabs = nestedTabs(routerUi);
-              routerTabs.setSelectedIndex(1);
+              routerTabs.setSelectedIndex(routerTabs.indexOfTab("Test"));
               frame.validate();
               frame.doLayout();
-              var testImage = new java.awt.image.BufferedImage(1280, 720,
-                  java.awt.image.BufferedImage.TYPE_INT_RGB);
-              Graphics2D testGraphics = testImage.createGraphics();
-              frame.printAll(testGraphics);
-              testGraphics.dispose();
-              javax.imageio.ImageIO.write(testImage, "png",
-                  new java.io.File("target/shell-router-test.png"));
-              routerTabs.setSelectedIndex(0);
-              JScrollPane advanced = (JScrollPane) routerTabs.getComponentAt(0);
-              advanced.getVerticalScrollBar().setValue(
-                  advanced.getVerticalScrollBar().getMaximum());
+              render(frame, "shell-router-test");
+              routerTabs.setSelectedIndex(routerTabs.indexOfTab("Match & replace"));
               frame.validate();
-              var actionsImage = new java.awt.image.BufferedImage(1280, 720,
-                  java.awt.image.BufferedImage.TYPE_INT_RGB);
-              Graphics2D actionsGraphics = actionsImage.createGraphics();
-              frame.printAll(actionsGraphics);
-              actionsGraphics.dispose();
-              javax.imageio.ImageIO.write(actionsImage, "png",
-                  new java.io.File("target/shell-router-actions.png"));
+              render(frame, "shell-router-actions");
+              routerTabs.setSelectedIndex(0);
             }
           }
           window.dispose();
@@ -151,6 +163,26 @@ class ShellPreviewTest {
     } finally {
       ObjectFactoryLocator.FACTORY = previous;
     }
+  }
+
+  private static void render(JPanel frame, String name) throws java.io.IOException {
+    var image = new java.awt.image.BufferedImage(frame.getWidth(), frame.getHeight(),
+        java.awt.image.BufferedImage.TYPE_INT_RGB);
+    Graphics2D graphics = image.createGraphics();
+    frame.printAll(graphics);
+    Window owner = SwingUtilities.getWindowAncestor(frame);
+    if (owner != null) for (Window popup : owner.getOwnedWindows()) {
+      if (!"changetheworld.toast".equals(popup.getName()) || !popup.isShowing()) continue;
+      Point location = popup.getLocationOnScreen();
+      Point origin = frame.getLocationOnScreen();
+      Graphics2D overlay = (Graphics2D) graphics.create();
+      overlay.translate(location.x - origin.x, location.y - origin.y);
+      popup.printAll(overlay);
+      overlay.dispose();
+    }
+    graphics.dispose();
+    javax.imageio.ImageIO.write(image, "png", new java.io.File("target/" + name
+        + System.getProperty("ctw.previewSuffix", "") + ".png"));
   }
 
   private static JTabbedPane nestedTabs(Container parent) {

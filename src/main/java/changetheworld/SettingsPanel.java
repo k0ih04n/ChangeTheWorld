@@ -33,7 +33,10 @@ final class SettingsPanel extends JPanel {
     stack.add(card("Diagnostics", "Hit counts and recent decisions are in the Mock tab's Activity view and the extension output.", debug));
     stack.add(card("Offline DNS", "Go offline pins recorded hosts to 127.0.0.1 in Burp's hostname overrides; Back online removes only entries added by ChangeTheWorld.", dns));
     stack.add(Box.createVerticalGlue());
-    add(new JScrollPane(stack), BorderLayout.CENTER);
+    JScrollPane scroll = new JScrollPane(stack);
+    scroll.setBorder(null);
+    scroll.getVerticalScrollBar().setUnitIncrement(16);
+    add(scroll, BorderLayout.CENTER);
     refresh();
   }
 
@@ -197,12 +200,12 @@ final class SettingsPanel extends JPanel {
   }
   private void error(String message) { JOptionPane.showMessageDialog(this, message, "ChangeTheWorld", JOptionPane.ERROR_MESSAGE); }
   private static JButton button(String text, Runnable action) {
-    JButton b = new JButton(text); b.addActionListener(e -> action.run()); return b;
+    JButton b = StyledButton.neutral(text); b.addActionListener(e -> action.run()); return b;
   }
   private static JPanel card(String title, String text, JComponent... controls) {
     JPanel card = new JPanel(new BorderLayout(0, 6)) {
       @Override public Dimension getMaximumSize() {
-        return new Dimension(Math.max(getPreferredSize().width, 900), getPreferredSize().height);
+        return new Dimension(Integer.MAX_VALUE, getPreferredSize().height);
       }
     };
     card.setAlignmentX(LEFT_ALIGNMENT);

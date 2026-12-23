@@ -19,7 +19,7 @@ Cần JDK 21+, Maven 3.9+ và mạng tới Maven Central ở lần build đầu.
 mvn clean verify
 ```
 
-Nạp **`target/ChangeTheWorld-0.5.5.jar`** qua **Extensions → Installed → Add → Java → Select file**. Dùng jar đã shade, **không** dùng `original-ChangeTheWorld-0.5.5.jar`. Montoya không đóng gói vào jar. Gson và RSyntaxTextArea được đóng gói sẵn ở package riêng nên không phải cài thêm gì.
+Nạp **`target/ChangeTheWorld-0.5.6.jar`** qua **Extensions → Installed → Add → Java → Select file**. Dùng jar đã shade, **không** dùng `original-ChangeTheWorld-0.5.6.jar`. Montoya không đóng gói vào jar. Gson và RSyntaxTextArea được đóng gói sẵn ở package riêng nên không phải cài thêm gì.
 
 ## Rule và cách match
 
@@ -53,7 +53,7 @@ Rule tạo từ traffic mặc định lấy đúng protocol, hostname, port, met
 1. Chọn một rule có sẵn (hoặc tạo rule phạm vi hẹp).
 2. Ở tab **Response**, chọn **Execution → Respond immediately**.
 3. Chọn Inline Body, Local File hoặc Raw HTTP Response và nhập nội dung thay thế.
-4. Với Inline/File, đặt **Content-Type** rõ ràng, ví dụ `application/javascript`, `text/html; charset=utf-8` hoặc `application/json`. Ở tab **Match & options**, đặt **Response status** (mặc định 200) và **Response headers** nếu cần, mỗi header một dòng. Raw HTTP dùng status/header trong editor của nó.
+4. Với Inline/File, đặt **Content-Type** rõ ràng, ví dụ `application/javascript`, `text/html; charset=utf-8` hoặc `application/json`. Ở **Response → Headers & cache**, đặt **Response status** (mặc định 200) và **Response headers** nếu cần, mỗi header một dòng. Raw HTTP dùng status/header trong editor của nó.
 5. **Save**, rồi tải lại trang. Mục activity sẽ có `execution=IMMEDIATE`.
 
 Rule cũ, rule schema 1 import vào và bản nháp mới đều mặc định là **Replace upstream response**. Phải chọn Respond immediately thì mới có hành vi mới, và chỉ có hiệu lực sau khi Save.
@@ -80,9 +80,26 @@ Kết nối trình duyệt → Burp và chứng chỉ HTTPS vẫn phải hoạt 
 
 Chi tiết đầy đủ ở README.md tiếng Anh.
 
+### Import Offline từ Proxy History
+
+Mở **Offline → Import → From Proxy history…** để lọc trước khi đưa bản ghi vào collection:
+
+- **Add rule**: lọc host, URL/path, method, header, query, cookie, body của request; hoặc status, Content-Type, header, body của response. Kết hợp **All rules (AND)** hoặc **Any rule (OR)** và tick **NOT** để loại trừ. Có Equals, Contains, Exists, Regex; preset thêm nhanh điều kiện 2xx, JSON hoặc body không rỗng.
+- Cấu hình xong thì bấm **Apply rules** để lọc và xem trước; bấm **Start importing** sau khi chọn các response cần nhập. Apply rules chưa ghi bản ghi vào collection. Chọn cách xử lý request lặp: ưu tiên **2xx có body** (mặc định), **mới nhất sau khi lọc**, **cũ nhất sau khi lọc**, hoặc **chọn thủ công**. Tick một bản sẽ bỏ tick bản khác của cùng request. Mới/cũ dựa trên thời điểm bắt request trong Proxy History, rồi đến ID.
+- Dialog giữ mở và cập nhật progress: số đã quét/khớp/bị lọc khi áp rules, rồi số đã xử lý/tổng cùng số thêm/giữ lại/bỏ qua lúc import. **Cancel** yêu cầu dừng tác vụ đang chạy; các bản đã nhập được giữ lại và kết quả cuối hiển thị ngay trong dialog. Tool chờ thao tác hiện tại kết thúc trước khi cho chạy tiếp. Rules/options được khóa khi đang xử lý; cần Apply rules lại trước lượt import tiếp theo.
+- **Keep existing recordings** mặc định bật để bảo vệ dữ liệu đã có, được kiểm tra lại khi ghi. Bỏ tick để thay thế; snapshot tự động giúp khôi phục. Tên collection đích được giữ cố định khi mở cửa sổ và được tạo nếu chưa có, kể cả project mới. Bộ lọc hợp lệ được nhớ riêng trong project.
+- Ví dụ: **Request host Contains `api.test`**, **Response status Equals `200`**, **Response body NOT Contains `expired`** sẽ loại response lỗi trước khi chọn bản trùng. Request có body khác nhau vẫn được lưu riêng.
+- Dữ liệu lấy từ response được lưu trong Proxy History, có thể gồm response do CTW Mock/Replay tạo, lỗi Strict 504 hoặc response đã chỉnh sửa. Dùng rules để chọn dữ liệu cần nhập; có thể giới hạn theo **Target scope**. Preview tối đa 20.000 bản khớp. Body được xét trong 64 KiB đầu theo UTF-8; response hỗ trợ giải nén gzip/deflate. Encoding không hỗ trợ hoặc dữ liệu không đọc được sẽ không khớp, kể cả điều kiện NOT.
+- Thời hạn 50 ms của mỗi regex bắt đầu sau khi đã đọc/giải mã dữ liệu. Timeout được đếm riêng trên dialog, không gộp vào bản bị lọc bình thường; NOT không biến timeout thành kết quả khớp. Với OR, một điều kiện khác khớp vẫn có thể chọn response đó.
+- Các bản đã chọn được ghi theo capture time/ID tăng dần để replay ưu tiên capture mới nhất khi bỏ qua cache-buster, đổi thứ tự query hoặc không có body POST khớp. Sửa rules/options cần Apply rules lại trước khi import; đóng cửa sổ sẽ yêu cầu dừng tác vụ đang chạy.
+
 ## Không gian làm việc
 
-**Response** là tab mặc định, dành phần lớn cửa sổ cho editor. **Match & options** chứa host/path/port/method, query và cache. Tên rule và tóm tắt phạm vi luôn hiện phía trên các tab. Thanh rule bên trái co giãn được hoặc ẩn bằng nút **Rules**. Activity mặc định thu gọn, mở bằng **Activity**. **Focus editor** ẩn cả hai panel và khôi phục khi tắt. **Ctrl+S / Cmd+S** để lưu rule.
+**Response** là tab mặc định, gồm **Content** để sửa nội dung và **Headers & cache** để đặt status, header, chính sách cache. **Match & conditions** gom host/path/port/method, query, Target scope và điều kiện; khu **Test saved rules** kiểm tra rule đã lưu mà không gửi request ra mạng. **New rule** và **Actions** nằm ngay trên danh sách rule; **Discard**, **Save** thống nhất ở góc dưới bên phải. Tên rule và tóm tắt phạm vi luôn hiện phía trên các tab. Thanh rule bên trái co giãn được hoặc ẩn bằng nút **Rules**. Activity mặc định thu gọn, mở bằng **Activity**. **Focus editor** ẩn cả hai panel và khôi phục khi tắt. **Ctrl+S / Cmd+S** để lưu rule.
+
+Router chia thành **Route settings** (điều kiện request và đích/header), **Match & replace**, **Test**. Offline tách quản lý collection/import khỏi chế độ replay, tùy chọn và DNS; bộ lọc giãn theo cửa sổ. Bảng giãn hết vùng hiển thị, tiêu đề và dữ liệu số căn phải đồng nhất. Thanh Workspace tự chuyển lên hàng riêng khi cửa sổ hẹp để không che các tab.
+
+Thông báo thao tác xuất hiện ở góc dưới bên phải cửa sổ, chỉ giữ thông báo mới nhất và tự đóng khi đổi tab hoặc unload extension. Thông báo dài được rút gọn theo chiều rộng màn hình để không che hàng đang thao tác.
 
 Inline Body dùng editor RSyntaxTextArea với:
 

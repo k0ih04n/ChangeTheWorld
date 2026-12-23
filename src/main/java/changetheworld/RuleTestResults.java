@@ -28,6 +28,7 @@ final class RuleTestResults {
     note.putClientProperty("html.disable", Boolean.TRUE);
     content.add(note, BorderLayout.NORTH);
     JTable table = new JTable(new ResultsModel(explanations));
+    changetheworld.ui.TableStyle.apply(table);
     table.setName("rule.testResults");
     table.setFillsViewportHeight(true);
     table.setAutoCreateRowSorter(false);

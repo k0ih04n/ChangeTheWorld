@@ -4,6 +4,10 @@ import burp.api.montoya.core.ByteArray;
 import burp.api.montoya.http.message.requests.HttpRequest;
 import burp.api.montoya.http.message.responses.HttpResponse;
 import burp.api.montoya.ui.editor.HttpResponseEditor;
+import changetheworld.ui.RowActions;
+import changetheworld.ui.StyledButton;
+import changetheworld.ui.TableStyle;
+import changetheworld.ui.UiLayout;
 import java.awt.*;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
@@ -58,6 +62,7 @@ public final class MainPanel extends JPanel implements AutoCloseable {
   private final JTextArea activity = new JTextArea();
   private final CodeEditor sourceEditor;
   private final JTabbedPane detailTabs = new JTabbedPane();
+  private final JTabbedPane responseTabs = new JTabbedPane();
   private final JToggleButton rulesToggle = new JToggleButton("Rules", true),
       activityToggle = new JToggleButton("Activity"),
       focusToggle = new JToggleButton("Focus editor");
@@ -91,8 +96,9 @@ public final class MainPanel extends JPanel implements AutoCloseable {
           if (e.isPopupTrigger() || SwingUtilities.isRightMouseButton(e)) rawInteraction();
         }
       };
-  private final JButton saveButton = new JButton("Save"),
-      discardButton = new JButton("Discard"),
+  private final JButton saveButton = StyledButton.primary("Save"),
+      discardButton = StyledButton.neutral("Discard"),
+      ruleActionsButton = StyledButton.neutral("Actions ▾"),
       addButton = changetheworld.ui.StyledButton.primary("+ New rule");
   private final JButton testButton = new JButton("Test");
   private final JPanel sidebar;
@@ -139,32 +145,23 @@ public final class MainPanel extends JPanel implements AutoCloseable {
     for (int i = 0; i < model.getColumnCount(); i++) sorter.setSortable(i, false);
     table.setRowSorter(sorter);
     table.setRowHeight(88);
-    table.setShowGrid(false);
-    table.setIntercellSpacing(new Dimension(0, 0));
-    table.setFillsViewportHeight(true);
-    table.setAutoResizeMode(JTable.AUTO_RESIZE_LAST_COLUMN);
+    TableStyle.apply(table);
+    TableStyle.rightAlign(table, 2);
     table.getColumnModel().getColumn(0).setMinWidth(30);
     table.getColumnModel().getColumn(0).setMaxWidth(34);
     table.getColumnModel().getColumn(1).setPreferredWidth(245);
     table.getColumnModel().getColumn(1).setCellRenderer(new RuleCell());
-    table.getColumnModel().getColumn(2).setMinWidth(38);
-    table.getColumnModel().getColumn(2).setMaxWidth(48);
+    table.getColumnModel().getColumn(2).setMinWidth(48);
+    table.getColumnModel().getColumn(2).setPreferredWidth(56);
+    table.getColumnModel().getColumn(2).setMaxWidth(72);
     global.setSelected(config().enabled());
     debug.setSelected(config().debug());
 
-    JPanel top = new JPanel(new BorderLayout(12, 0));
-    JPanel identity = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
-    identity.add(global);
-    top.add(identity, BorderLayout.WEST);
-    JPanel tools = new JPanel(new FlowLayout(FlowLayout.RIGHT, 5, 0));
-    tools.add(rulesToggle);
-    tools.add(activityToggle);
-    tools.add(focusToggle);
+    JPanel top = UiLayout.toolbar(UiLayout.group(null, global),
+        UiLayout.group("View", rulesToggle, activityToggle, focusToggle));
     addButton.setName("rules.add");
     addButton.setToolTipText("New rule (Ctrl+N). Right-click a rule for more actions.");
     addButton.addActionListener(e -> newDraft(defaultRule()));
-    tools.add(addButton);
-    top.add(tools, BorderLayout.EAST);
     add(top, BorderLayout.NORTH);
     global.addActionListener(e -> replaceRules(config().rules(), () -> {}));
     debug.addActionListener(e -> replaceRules(config().rules(), () -> {}));
@@ -174,11 +171,12 @@ public final class MainPanel extends JPanel implements AutoCloseable {
     sidebar.setPreferredSize(new Dimension(330, 400));
     JPanel listHeader = new JPanel(new BorderLayout());
     ruleCount.setFont(ruleCount.getFont().deriveFont(Font.BOLD));
-    listHeader.add(ruleCount, BorderLayout.WEST);
-    // Row actions live in the table's right-click menu (Enter edits, Delete removes).
-    changetheworld.ui.RowActions.on(table)
+    listHeader.add(ruleCount, BorderLayout.NORTH);
+    listHeader.add(UiLayout.toolbar(UiLayout.group(null, addButton, ruleActionsButton)), BorderLayout.CENTER);
+    // The Actions button shares the row menu and keyboard shortcuts.
+    RowActions ruleActions = RowActions.on(table)
         .add("New rule", () -> newDraft(defaultRule()))
-        .edit("Edit match & options", () -> {
+        .edit("Edit match & conditions", () -> {
           if (selected() != null) detailTabs.setSelectedIndex(1);
         })
         .item("Duplicate", this::duplicate)
@@ -189,12 +187,14 @@ public final class MainPanel extends JPanel implements AutoCloseable {
         .item("Move down", KeyStroke.getKeyStroke("alt DOWN"), () -> {
           if (filter.getText().isBlank()) move(1);
         })
-        .remove("Delete…", this::delete)
-        .install();
+        .remove("Delete…", this::delete);
+    ruleActions.install();
+    ruleActionsButton.addActionListener(e -> ruleActions.menu().show(ruleActionsButton, 0, ruleActionsButton.getHeight()));
     JPanel listTop = new JPanel(new BorderLayout(0, 5));
     listTop.add(listHeader, BorderLayout.NORTH);
     JPanel filterRow = new JPanel(new BorderLayout(6, 0));
     filter.setName("rules.filter");
+    filter.putClientProperty("JTextField.placeholderText", "Name, host, path or method…");
     filter.setToolTipText("Filter by rule name, host, path, methods or ports");
     JLabel filterLabel = new JLabel("Filter");
     filterLabel.setLabelFor(filter);
@@ -274,7 +274,31 @@ public final class MainPanel extends JPanel implements AutoCloseable {
     responseTop.add(executionRow, BorderLayout.NORTH);
     responseTop.add(responseOptions, BorderLayout.SOUTH);
     response.add(responseTop, BorderLayout.NORTH);
-    response.add(cards, BorderLayout.CENTER);
+    responseTabs.setName("rule.responseTabs");
+    responseTabs.addTab("Content", cards);
+    JPanel policy = new JPanel(new BorderLayout(0, 8));
+    field(responseMetadata, 0, "Response status", responseStatus);
+    responseHeaders.setFont(work.api.userInterface().currentEditorFont());
+    responseHeaders.setToolTipText("One header per line. Raw HTTP responses use their own status and headers.");
+    field(responseMetadata, 1, "Response headers", new JScrollPane(responseHeaders));
+    policy.add(responseMetadata, BorderLayout.NORTH);
+    policy.add(UiLayout.group(null, cache), BorderLayout.CENTER);
+    JPanel policyPage = new JPanel(new BorderLayout());
+    JTextArea policyHint = new JTextArea("Status and custom headers apply to immediate Inline/File responses. "
+        + "Raw HTTP responses use the status and headers in their content.");
+    policyHint.setEditable(false);
+    policyHint.setFocusable(false);
+    policyHint.setOpaque(false);
+    policyHint.setLineWrap(true);
+    policyHint.setWrapStyleWord(true);
+    policyHint.setFont(UIManager.getFont("Label.font"));
+    policyHint.setBorder(BorderFactory.createEmptyBorder(8, 8, 8, 8));
+    policy.add(policyHint, BorderLayout.SOUTH);
+    policyPage.add(policy, BorderLayout.NORTH);
+    JScrollPane policyScroll = new JScrollPane(policyPage);
+    policyScroll.setBorder(null);
+    responseTabs.addTab("Headers & cache", policyScroll);
+    response.add(responseTabs, BorderLayout.CENTER);
     type.setRenderer(
         new DefaultListCellRenderer() {
           @Override
@@ -289,16 +313,14 @@ public final class MainPanel extends JPanel implements AutoCloseable {
           }
         });
     detailTabs.addTab("Response", response);
-    detailTabs.addTab("Match & options", matchingPanel());
+    detailTabs.addTab("Match & conditions", matchingPanel());
     detail.add(detailTabs, BorderLayout.CENTER);
 
     JPanel actions = new JPanel(new BorderLayout(8, 0));
-    JPanel saveActions = new JPanel(new FlowLayout(FlowLayout.LEFT, 5, 0));
+    JPanel saveActions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
     saveButton.setName("rule.save");
-    saveButton.setBackground(new Color(205, 78, 30));
-    saveButton.setForeground(Color.WHITE);
+    saveButton.setToolTipText("Save rule (Ctrl+S)");
     saveButton.addActionListener(e -> save());
-    saveActions.add(saveButton);
     discardButton.addActionListener(
         e -> {
           Rule r =
@@ -310,6 +332,7 @@ public final class MainPanel extends JPanel implements AutoCloseable {
           selectId(editing);
         });
     saveActions.add(discardButton);
+    saveActions.add(saveButton);
     JPanel feedback = new JPanel(new BorderLayout(0, 2));
     validationError.setName("rule.error");
     validationError.setVisible(false);
@@ -318,7 +341,7 @@ public final class MainPanel extends JPanel implements AutoCloseable {
     status.setName("rule.status");
     status.setMinimumSize(new Dimension(0, 20));
     feedback.add(status, BorderLayout.CENTER);
-    actions.add(saveActions, BorderLayout.WEST);
+    actions.add(saveActions, BorderLayout.EAST);
     actions.add(feedback, BorderLayout.CENTER);
     detail.add(actions, BorderLayout.SOUTH);
     bindSave(detail);
@@ -354,9 +377,13 @@ public final class MainPanel extends JPanel implements AutoCloseable {
     activityToggle.addActionListener(e -> updateLayout());
     focusToggle.addActionListener(
         e -> {
-          if (focusToggle.isSelected()) detailTabs.setSelectedIndex(0);
+          if (focusToggle.isSelected()) {
+            detailTabs.setSelectedIndex(0);
+            responseTabs.setSelectedIndex(0);
+          }
           updateLayout();
         });
+    focusToggle.setName("rules.focusEditor");
     updateLayout();
 
     DocumentListener listener =
@@ -435,15 +462,12 @@ public final class MainPanel extends JPanel implements AutoCloseable {
     fields.setBorder(BorderFactory.createEmptyBorder(12, 12, 8, 12));
     int row = 0;
     field(fields, row++, "Protocol", protocol);
-    field(fields, row++, "Destination host", host);
-    field(fields, row++, "Host mode", hostMode);
+    field(fields, row++, "Destination host", pair(host, hostMode));
     field(fields, row++, "Ports", ports);
     field(fields, row++, "Methods", methods);
-    field(fields, row++, "Path", path);
-    field(fields, row++, "Path mode", pathMode);
+    field(fields, row++, "Path", pair(path, pathMode));
     field(fields, row++, "Query string", query);
-    field(fields, row++, "Target scope", inScopeOnly);
-    field(fields, row, "Cache policy", cache);
+    field(fields, row, "Target scope", inScopeOnly);
     protocol.setName("rule.protocol");
     host.setName("rule.host");
     hostMode.setName("rule.hostMode");
@@ -463,10 +487,10 @@ public final class MainPanel extends JPanel implements AutoCloseable {
     JPanel conditionHeading = new JPanel(new BorderLayout());
     conditionHeading.add(new JLabel("Conditions"), BorderLayout.WEST);
     JPanel conditionActions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 4, 0));
-    JButton addCondition = new JButton("Add");
+    JButton addCondition = StyledButton.neutral("Add condition");
     addCondition.setName("rule.conditionAdd");
     addCondition.addActionListener(e -> conditions.addCondition());
-    JButton removeCondition = new JButton("Remove");
+    JButton removeCondition = StyledButton.neutral("Remove");
     removeCondition.setName("rule.conditionRemove");
     removeCondition.addActionListener(e -> conditions.removeSelectedCondition());
     conditionActions.add(addCondition);
@@ -481,15 +505,9 @@ public final class MainPanel extends JPanel implements AutoCloseable {
     conditionPanel.add(conditionHint, BorderLayout.SOUTH);
 
     JPanel wrapper = new JPanel(new BorderLayout());
-    field(responseMetadata, 0, "Response status", responseStatus);
-    responseHeaders.setFont(work.api.userInterface().currentEditorFont());
-    responseHeaders.setToolTipText(
-        "One header per line. Use Raw HTTP response for complete status/header/body control.");
-    field(responseMetadata, 1, "Response headers", new JScrollPane(responseHeaders));
     JPanel optionsFields = new JPanel(new BorderLayout());
     optionsFields.add(fields, BorderLayout.NORTH);
     optionsFields.add(conditionPanel, BorderLayout.CENTER);
-    optionsFields.add(responseMetadata, BorderLayout.SOUTH);
     wrapper.add(optionsFields, BorderLayout.NORTH);
     JPanel testRow = new JPanel(new BorderLayout(6, 0));
     testRow.setBorder(BorderFactory.createEmptyBorder(8, 12, 12, 12));
@@ -501,11 +519,18 @@ public final class MainPanel extends JPanel implements AutoCloseable {
     testRow.add(testMethod, BorderLayout.WEST);
     testRow.add(testUrl, BorderLayout.CENTER);
     testRow.add(testButton, BorderLayout.EAST);
-    wrapper.add(testRow, BorderLayout.CENTER);
+    wrapper.add(UiLayout.section("Test saved rules · no network request", testRow), BorderLayout.SOUTH);
     JPanel panel = new JPanel(new BorderLayout());
     JScrollPane scroll = new JScrollPane(wrapper);
     scroll.setBorder(null);
     panel.add(scroll, BorderLayout.CENTER);
+    return panel;
+  }
+
+  private static JPanel pair(JComponent field, JComponent mode) {
+    JPanel panel = new JPanel(new BorderLayout(6, 0));
+    panel.add(field, BorderLayout.CENTER);
+    panel.add(mode, BorderLayout.EAST);
     return panel;
   }
 
@@ -939,6 +964,7 @@ public final class MainPanel extends JPanel implements AutoCloseable {
     saveButton.setEnabled(!value);
     discardButton.setEnabled(!value);
     addButton.setEnabled(!value);
+    ruleActionsButton.setEnabled(!value);
     global.setEnabled(!value);
     debug.setEnabled(!value);
     filter.setEnabled(!value);
@@ -1085,6 +1111,7 @@ public final class MainPanel extends JPanel implements AutoCloseable {
     load(r);
     if (rawSeed != null) setRaw(rawSeed);
     detailTabs.setSelectedIndex(0);
+    responseTabs.setSelectedIndex(0);
     setDirty(true);
     status.setText("New rule — review scope and Save to activate");
     focusTab();

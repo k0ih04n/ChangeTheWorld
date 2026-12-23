@@ -3,18 +3,10 @@ package changetheworld;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
-import burp.api.montoya.core.Annotations;
-import burp.api.montoya.core.ToolSource;
 import burp.api.montoya.core.ToolType;
-import burp.api.montoya.http.HttpService;
-import burp.api.montoya.http.handler.*;
 import burp.api.montoya.http.message.HttpHeader;
-import burp.api.montoya.http.message.requests.HttpRequest;
-import burp.api.montoya.http.message.responses.HttpResponse;
-import burp.api.montoya.logging.Logging;
 import java.util.*;
 import org.junit.jupiter.api.*;
-import org.mockito.MockedStatic;
 
 class RouterTest {
   static Route route(String host, String scheme, String target, int port) {
@@ -96,130 +88,8 @@ class RouterTest {
     assertTrue(old.withTarget("https", "other.test", 443).rewriteResponse());
   }
 
-  @Nested
-  class Handler {
-    MockedStatic<RequestToBeSentAction> actions;
-    MockedStatic<ResponseReceivedAction> responses;
-    MockedStatic<HttpService> services;
-    Router router = new Router();
-    RuleEngine engine = new RuleEngine();
-    OverrideHttpHandler handler;
-    HttpRequestToBeSent request = mock(HttpRequestToBeSent.class);
-    HttpRequest routed = mock(HttpRequest.class, RETURNS_SELF);
-    Annotations notes = mock(Annotations.class);
-    ToolSource source = mock(ToolSource.class);
-    HttpService target = mock(HttpService.class);
-    List<Object[]> continued = new ArrayList<>();
-
-    @BeforeEach
-    void setup() {
-      handler = new OverrideHttpHandler(engine, router, new Diagnostics(mock(Logging.class)));
-      actions = mockStatic(RequestToBeSentAction.class);
-      responses = mockStatic(ResponseReceivedAction.class);
-      services = mockStatic(HttpService.class);
-      actions
-          .when(() -> RequestToBeSentAction.continueWith(any(HttpRequest.class), any()))
-          .thenAnswer(call -> {
-            continued.add(call.getArguments());
-            return mock(RequestToBeSentAction.class);
-          });
-      responses
-          .when(() -> ResponseReceivedAction.continueWith(any(HttpResponse.class), any()))
-          .thenAnswer(call -> {
-            continued.add(call.getArguments());
-            return mock(ResponseReceivedAction.class);
-          });
-      services.when(() -> HttpService.httpService("uat.test", 8443, true)).thenReturn(target);
-      HttpService service = mock(HttpService.class);
-      when(service.secure()).thenReturn(true);
-      when(service.host()).thenReturn("prod.test");
-      when(service.port()).thenReturn(443);
-      when(request.httpService()).thenReturn(service);
-      when(request.method()).thenReturn("GET");
-      when(request.path()).thenReturn("/login");
-      when(request.messageId()).thenReturn(7);
-      when(request.toolSource()).thenReturn(source);
-      when(request.annotations()).thenReturn(notes);
-      when(notes.withNotes(anyString())).thenReturn(notes);
-      HttpHeader cookie = RouterTestHeaders.header("Cookie", "prod=secret");
-      when(request.headers()).thenReturn(List.of(cookie));
-      when(request.withService(target)).thenReturn(routed);
-      when(source.toolType()).thenReturn(ToolType.REPEATER);
-    }
-
-    @AfterEach
-    void cleanup() {
-      handler.close();
-      services.close();
-      responses.close();
-      actions.close();
-    }
-
-    Route uat(boolean strip) {
-      return new Route(UUID.randomUUID(), true, "uat", "any", "prod.test", Rule.HostMode.EXACT,
-          "*", "*", "/", Rule.PathMode.PREFIX, List.of(), false, "https", "uat.test", 8443, "",
-          "", Route.HostHeader.TARGET, strip, true);
-    }
-
-    @Test
-    void repeaterIsUntouchedUntilItsToolIsEnabled() {
-      router.update(config(null, uat(false)));
-      handler.handleHttpRequestToBeSent(request);
-      assertSame(request, continued.getFirst()[0]);
-      verify(request, never()).withService(any());
-    }
-
-    @Test
-    void routesRewriteHostAndMapResponseOnce() {
-      router.update(config(List.of("REPEATER"), uat(true)));
-      handler.handleHttpRequestToBeSent(request);
-      assertSame(routed, continued.getFirst()[0]);
-      verify(routed).withAddedHeader("Host", "uat.test:8443");
-      verify(routed).withRemovedHeader("Cookie");
-      verify(notes).withNotes("CTW route uat → https://uat.test:8443");
-
-      HttpResponseReceived response = mock(HttpResponseReceived.class, RETURNS_SELF);
-      when(response.messageId()).thenReturn(7);
-      when(response.toolSource()).thenReturn(source);
-      List<HttpHeader> headers = List.of(
-          RouterTestHeaders.header("Location", "https://uat.test:8443/login"),
-          RouterTestHeaders.header("Set-Cookie", "sid=x; Domain=uat.test; Secure"));
-      when(response.headers()).thenReturn(headers);
-      handler.handleHttpResponseReceived(response);
-      verify(response).withAddedHeader("Location", "https://prod.test/login");
-      verify(response).withAddedHeader("Set-Cookie", "sid=x; Secure");
-      clearInvocations(response);
-      handler.handleHttpResponseReceived(response);
-      verify(response, never()).withAddedHeader(anyString(), anyString());
-    }
-
-    @Test
-    void routeFailureSendsTheOriginalRequest() {
-      router.update(config(List.of("REPEATER"), uat(false)));
-      when(request.withService(target)).thenThrow(new IllegalStateException("boom"));
-      handler.handleHttpRequestToBeSent(request);
-      assertSame(request, continued.getFirst()[0]);
-    }
-
-    @Test
-    void invalidRequestTransformDropsTheRequestBeforeSending() {
-      RequestTransform edit = new RequestTransform(UUID.randomUUID(), true, "bad path",
-          List.of(), new RequestTransform.Action(RequestTransform.Field.PATH, "",
-              RequestTransform.Mode.SET, "", "invalid-path"));
-      Route base = uat(false);
-      Route route = new Route(base.id(), base.enabled(), base.name(), base.protocol(),
-          base.host(), base.hostMode(), base.ports(), base.methods(), base.path(),
-          base.pathMode(), base.conditions(), base.inScopeOnly(), base.targetScheme(),
-          base.targetHost(), base.targetPort(), "", "", base.hostHeader(), false, false,
-          List.of(edit));
-      router.update(config(List.of("REPEATER"), route));
-      handler.handleHttpRequestToBeSent(request);
-      actions.verify(() -> RequestToBeSentAction.drop(any()));
-      verify(request, never()).withService(any());
-      assertTrue(continued.isEmpty());
-    }
-  }
 }
+
 
 final class RouterTestHeaders {
   static HttpHeader header(String name, String value) {

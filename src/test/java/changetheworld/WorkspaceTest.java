@@ -13,6 +13,28 @@ import org.junit.jupiter.api.Test;
 
 class WorkspaceTest {
   @Test
+  void workspaceControlsDoNotCoverTabsWhenWindowNarrows() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var tabs = new javax.swing.JTabbedPane();
+      for (String title : List.of("Mock", "Router", "Offline", "Settings"))
+        tabs.addTab(title, new javax.swing.JPanel());
+      var controls = new javax.swing.JPanel();
+      controls.setPreferredSize(new java.awt.Dimension(420, 28));
+      var root = Workspace.tabRow(tabs, controls);
+      for (int width : new int[] {1280, 580, 900}) {
+        root.setSize(width, 720);
+        root.doLayout();
+        tabs.doLayout();
+        for (int i = 0; i < tabs.getTabCount(); i++) {
+          var tabBounds = SwingUtilities.convertRectangle(tabs, tabs.getBoundsAt(i), root);
+          assertFalse(controls.getBounds().intersects(tabBounds),
+              "Workspace must leave " + tabs.getTitleAt(i) + " clickable at width " + width);
+        }
+      }
+    });
+  }
+
+  @Test
   void applyBuildsAndActivatesConfigurationOffEdtThenCallsBackOnEdt() throws Exception {
     Workspace work = new Workspace(mock(MontoyaApi.class, RETURNS_DEEP_STUBS));
     CountDownLatch done = new CountDownLatch(1);

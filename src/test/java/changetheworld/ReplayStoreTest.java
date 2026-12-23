@@ -12,6 +12,9 @@ import java.util.*;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 
 class ReplayStoreTest {
   private MontoyaObjectFactory previous;
@@ -123,6 +126,122 @@ class ReplayStoreTest {
     assertEquals(2, store.count("c"));
     assertEquals(64, post.requestBodyHash().length());
     assertEquals(2, new ReplayStore(root, 1 << 20).count("c"));
+  }
+
+  @Test
+  void keepingAnExistingRecordingNeverWritesAnUnusedReplacementBlob() {
+    ReplayStore store = new ReplayStore(root, 1 << 20);
+    store.create("c");
+    Replay.Exchange saved = store.add("c", draft("/a", OK));
+    long used = store.usedBytes();
+    assertNull(store.add("c", draft("/a", OK.replace("{}", "[]")), true));
+    assertEquals(List.of(saved), store.exchanges("c"));
+    assertEquals(used, store.usedBytes());
+    assertEquals(1, root.getChildObject(ReplayStore.KEY).getChildObject("blobs").byteArrayKeys().size());
+  }
+
+  @Test
+  void selectedProxyImportRechecksExistingRowsAndSupportsSnapshotUndo() {
+    ReplayStore store = new ReplayStore(root, 1 << 20);
+    store.create("c");
+    var item = ProxyImportTest.item(1, 100, "/data", 200, "chosen");
+    var preview = ProxyImport.collect(ProxyImportTest.api(List.of(item)), ProxyImport.Options.defaults(),
+        List.of(), () -> false);
+    Replay.Draft before = new Replay.Draft("GET", "https", "api.test", 443, "/data", null,
+        OK.getBytes(StandardCharsets.UTF_8), "record");
+    Replay.Exchange savedAfterPreview = store.add("c", before);
+    var kept = ProxyImport.writeSelection(store, "c", preview.matches(), true, () -> false);
+    assertEquals(0, kept.added());
+    assertEquals(1, kept.kept());
+    assertEquals(List.of(savedAfterPreview), store.exchanges("c"));
+    var imported = ProxyImport.writeSelection(store, "c", preview.matches(), false, () -> false);
+    assertEquals(1, imported.added());
+    assertTrue(new String(store.response(store.exchanges("c").getFirst().responseHash()),
+        StandardCharsets.UTF_8).endsWith("chosen"));
+    assertEquals(List.of(savedAfterPreview), store.snapshotExchanges(store.snapshots("c").getFirst().id()));
+    store.restore("c", store.snapshots("c").getFirst().id());
+    assertEquals(List.of(savedAfterPreview), store.exchanges("c"));
+    var cancelled = ProxyImport.writeSelection(store, "c", preview.matches(), false, () -> true);
+    assertEquals(0, cancelled.added());
+    assertEquals(List.of(savedAfterPreview), store.exchanges("c"));
+  }
+
+  @Test
+  void importProgressCountsCompletedItemsAndCancelPreservesThePartialResult() {
+    ReplayStore store = new ReplayStore(root, 1 << 20);
+    store.create("c");
+    var preview = ProxyImport.collect(ProxyImportTest.api(List.of(
+        ProxyImportTest.item(1, 100, "/one", 200, "one"),
+        ProxyImportTest.item(2, 200, "/two", 200, "two"))),
+        ProxyImport.Options.defaults(), List.of(), () -> false);
+    var cancel = new java.util.concurrent.atomic.AtomicBoolean();
+    var events = new ArrayList<ProxyImport.WriteProgress>();
+    var result = ProxyImport.writeSelection(store, "c", preview.matches(), false, cancel::get, event -> {
+      events.add(event);
+      if (event.added() == 1) cancel.set(true);
+    });
+    assertEquals(new ProxyImport.ImportResult(1, 0, 0, "cancelled"), result);
+    assertEquals(new ProxyImport.WriteProgress(1, 2, 1, 0, 0), events.getLast());
+    assertEquals(1, store.count("c"));
+  }
+
+  @Test
+  void proxyImportCreatesItsDestinationInAnEmptyProject() {
+    ReplayStore store = new ReplayStore(root, 1 << 20);
+    var preview = ProxyImport.collect(ProxyImportTest.api(List.of(
+        ProxyImportTest.item(1, 100, "/data", 200, "chosen"))),
+        ProxyImport.Options.defaults(), List.of(), () -> false);
+    assertTrue(store.collections().isEmpty());
+    var cancelled = ProxyImport.writeSelection(store, "Default", preview.matches(), true, () -> true);
+    assertEquals("cancelled", cancelled.stopped());
+    assertTrue(store.collections().isEmpty());
+    var result = ProxyImport.writeSelection(store, "Default", preview.matches(), true, () -> false);
+    assertEquals(1, result.added());
+    assertEquals(List.of("Default"), store.collections());
+    assertEquals(1, store.count("Default"));
+  }
+
+  static java.util.stream.Stream<Arguments> equivalentReplayRequests() {
+    return java.util.stream.Stream.of(
+        Arguments.of("GET", "/data?_=1", "/data?_=2", "/data?_=3", "", "", "", 200L),
+        Arguments.of("GET", "/data?b=2&a=1", "/data?a=1&b=2", "/data?b=2&a=1", "", "", "", 200L),
+        Arguments.of("POST", "/data", "/data", "/data", "old-body", "new-body", "other-body", 200L),
+        Arguments.of("GET", "/data?_=1", "/data?_=2", "/data?_=3", "", "", "", 100L));
+  }
+
+  @ParameterizedTest
+  @MethodSource("equivalentReplayRequests")
+  void proxyImportsPreserveCaptureOrderForEquivalentReplayKeys(String method, String oldPath,
+      String newPath, String lookup, String oldBody, String newBody, String lookupBody, long newerTime) {
+    ReplayStore store = new ReplayStore(root, 1 << 20);
+    store.create("c");
+    var older = ProxyImportTest.item(1, 100, oldPath, 200, "older");
+    var newer = ProxyImportTest.item(2, newerTime, newPath, 200, "newer");
+    var oldRequest = older.finalRequest();
+    var newRequest = newer.finalRequest();
+    when(oldRequest.method()).thenReturn(method);
+    when(newRequest.method()).thenReturn(method);
+    doReturn(ProxyImportTest.bytes(oldBody.getBytes(StandardCharsets.UTF_8))).when(oldRequest).body();
+    doReturn(ProxyImportTest.bytes(newBody.getBytes(StandardCharsets.UTF_8))).when(newRequest).body();
+    var preview = ProxyImport.collect(ProxyImportTest.api(List.of(older, newer)),
+        ProxyImport.Options.defaults(), List.of(), () -> false);
+    assertEquals(List.of(2, 1), preview.matches().stream().map(ProxyImport.Candidate::id).toList());
+    ProxyImport.writeSelection(store, "c", preview.matches(), false, () -> false);
+    var exchanges = store.exchanges("c");
+    var oldExchange = exchanges.stream().filter(e -> new String(store.response(e.responseHash()),
+        StandardCharsets.UTF_8).endsWith("older")).findFirst().orElseThrow();
+    var newExchange = exchanges.stream().filter(e -> new String(store.response(e.responseHash()),
+        StandardCharsets.UTF_8).endsWith("newer")).findFirst().orElseThrow();
+    assertTrue(newExchange.recordedAt() > oldExchange.recordedAt(), "Storage order must follow capture time and history ID");
+    ReplayStore reloaded = new ReplayStore(root, 1 << 20);
+    Replayer replayer = new Replayer(reloaded, Runnable::run);
+    replayer.update(Replayer.Config.empty().with(Replay.Mode.STRICT, "c", null, true, null));
+    var hit = assertInstanceOf(Replayer.Hit.class, replayer.decide(
+        new Rule.Request("https", "api.test", 443, method, lookup),
+        burp.api.montoya.core.ToolType.PROXY, () -> lookupBody.getBytes(StandardCharsets.UTF_8)));
+    assertTrue(new String(hit.raw(), StandardCharsets.UTF_8).endsWith("newer"));
+    var later = reloaded.add("c", draft("/later", OK));
+    assertTrue(later.recordedAt() > newExchange.recordedAt(), "Ordering must remain stable after reload");
   }
 
   @Test
@@ -276,5 +395,20 @@ class ReplayStoreTest {
     ReplayStore reloaded = new ReplayStore(root, 1 << 20);
     assertEquals(List.of("b", "renamed"), reloaded.collections());
     assertEquals(List.of(e), reloaded.exchanges("renamed"));
+  }
+
+  @Test
+  void bogusImportedTimestampDoesNotBreakLaterWrites() {
+    PersistedObject root = fake();
+    ReplayStore store = new ReplayStore(root, 1L << 26);
+    store.create("Default");
+    byte[] raw = "HTTP/1.1 200 OK\r\n\r\nx".getBytes(StandardCharsets.UTF_8);
+    store.put("Default", new Replay.Exchange("a", "GET", "https", "api.test", 443, "/a", "", 200, "",
+        raw.length, ReplayStore.sha256(raw), Long.MAX_VALUE, "history"), raw);
+    Replay.Draft draft = new Replay.Draft("GET", "https", "api.test", 443, "/b", new byte[0], raw, "history");
+    long limit = System.currentTimeMillis() + 60_000;
+    assertTrue(store.add("Default", draft).recordedAt() < limit);
+    // The bogus time is persisted, so loading must ignore it too.
+    assertTrue(new ReplayStore(root, 1L << 26).add("Default", draft).recordedAt() < limit);
   }
 }

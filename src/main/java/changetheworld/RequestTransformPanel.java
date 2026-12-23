@@ -11,7 +11,7 @@ import javax.swing.event.PopupMenuListener;
 import javax.swing.plaf.basic.BasicComboPopup;
 
 /** Editor for ordered request-only match and replace actions in one route. EDT only. */
-final class RequestTransformPanel extends JPanel {
+final class RequestTransformPanel extends JPanel implements Scrollable {
   private final JPanel list = new JPanel();
   private final List<Row> rows = new ArrayList<>();
 
@@ -56,7 +56,9 @@ final class RequestTransformPanel extends JPanel {
     list.setLayout(new BoxLayout(list, BoxLayout.Y_AXIS));
     JPanel head = new JPanel(new BorderLayout());
     head.add(new JLabel("Request Match & Replace · top to bottom"), BorderLayout.CENTER);
-    JButton add = new JButton("+ Add rule");
+    setBorder(BorderFactory.createEmptyBorder(8, 8, 8, 8));
+    JButton add = changetheworld.ui.StyledButton.neutral("+ Add rule");
+    add.setName("router.transformAdd");
     add.addActionListener(e -> {
       rows.add(new Row(new RequestTransform(UUID.randomUUID(), false, "New transform",
           List.of(), new RequestTransform.Action(RequestTransform.Field.PATH, "",
@@ -65,7 +67,32 @@ final class RequestTransformPanel extends JPanel {
     });
     head.add(add, BorderLayout.EAST);
     add(head, BorderLayout.NORTH);
-    add(list, BorderLayout.CENTER);
+    // Keep rule cards at their natural height; BoxLayout otherwise stretches their buttons.
+    JPanel listPage = new JPanel(new BorderLayout());
+    listPage.add(list, BorderLayout.NORTH);
+    add(listPage, BorderLayout.CENTER);
+  }
+
+  @Override public Dimension getPreferredScrollableViewportSize() { return getPreferredSize(); }
+  @Override public boolean getScrollableTracksViewportWidth() { return true; }
+  @Override public boolean getScrollableTracksViewportHeight() { return false; }
+  @Override public int getScrollableUnitIncrement(Rectangle visible, int orientation, int direction) { return 16; }
+  @Override public int getScrollableBlockIncrement(Rectangle visible, int orientation, int direction) {
+    return Math.max(16, (orientation == SwingConstants.VERTICAL ? visible.height : visible.width) - 16);
+  }
+
+  /** Wide condition/action fields scroll independently, keeping card controls in view. */
+  private static JScrollPane horizontalFields(JComponent fields) {
+    JScrollPane scroll = new JScrollPane(fields, ScrollPaneConstants.VERTICAL_SCROLLBAR_NEVER,
+        ScrollPaneConstants.HORIZONTAL_SCROLLBAR_AS_NEEDED) {
+      @Override public Dimension getPreferredSize() {
+        Dimension content = fields.getPreferredSize();
+        return new Dimension(content.width, content.height + getHorizontalScrollBar().getPreferredSize().height);
+      }
+    };
+    scroll.setMinimumSize(new Dimension(0, 0));
+    scroll.setBorder(null);
+    return scroll;
   }
 
   void setTransforms(List<RequestTransform> transforms) {
@@ -112,6 +139,7 @@ final class RequestTransformPanel extends JPanel {
 
     Row(RequestTransform transform) {
       id = transform.id();
+      panel.setMinimumSize(new Dimension(0, 0));
       panel.setBorder(BorderFactory.createEtchedBorder());
       JPanel top = new JPanel(new BorderLayout(5, 0));
       JPanel first = new JPanel(new FlowLayout(FlowLayout.LEFT, 5, 2));
@@ -139,7 +167,8 @@ final class RequestTransformPanel extends JPanel {
         conditionRows.add(new ConditionRow(condition));
       JPanel conditionsHead = new JPanel(new BorderLayout());
       conditionsHead.add(new JLabel("Conditions (AND)"), BorderLayout.WEST);
-      JButton addCondition = new JButton("+ Condition");
+      JButton addCondition = changetheworld.ui.StyledButton.neutral("+ Condition");
+      addCondition.setName("router.transformConditionAdd");
       addCondition.addActionListener(e -> {
         conditionRows.add(new ConditionRow(new RequestTransform.Condition(
             RequestTransform.Field.PATH, "", RequestTransform.Operator.EXISTS, "", false)));
@@ -147,12 +176,12 @@ final class RequestTransformPanel extends JPanel {
       });
       conditionsHead.add(addCondition, BorderLayout.EAST);
       body.add(conditionsHead);
-      body.add(conditions);
+      body.add(horizontalFields(conditions));
       renderConditions();
 
       JPanel actionSection = new JPanel(new BorderLayout(0, 3));
       actionSection.setBorder(BorderFactory.createTitledBorder("Replace request · top to bottom"));
-      JButton addReplace = new JButton("+ Add replace");
+      JButton addReplace = changetheworld.ui.StyledButton.neutral("+ Add replace");
       addReplace.addActionListener(e -> {
         if (actionRows.size() >= 32) {
           JOptionPane.showMessageDialog(panel, "A rule allows at most 32 Replace actions.");
@@ -165,7 +194,7 @@ final class RequestTransformPanel extends JPanel {
       JPanel actionHead = new JPanel(new FlowLayout(FlowLayout.RIGHT, 2, 0));
       actionHead.add(addReplace);
       actionSection.add(actionHead, BorderLayout.NORTH);
-      actionSection.add(actionGrid, BorderLayout.CENTER);
+      actionSection.add(horizontalFields(actionGrid), BorderLayout.CENTER);
       for (RequestTransform.Action action : transform.actions())
         actionRows.add(new ActionRow(action));
       renderActions();

@@ -26,6 +26,7 @@ final class ConditionTable extends JTable {
     setFillsViewportHeight(true);
     setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
     setRowHeight(Math.max(22, getRowHeight()));
+    changetheworld.ui.TableStyle.apply(this);
     putClientProperty("terminateEditOnFocusLost", Boolean.TRUE);
 
     JComboBox<MatchCondition.Field> fields = new JComboBox<>(MatchCondition.Field.values());

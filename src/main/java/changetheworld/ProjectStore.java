@@ -9,6 +9,7 @@ public final class ProjectStore {
   private static final String REPLAY_KEY = "changetheworld.replay.v1.config";
   private static final String DNS_KEY = "changetheworld.offline-dns.v1";
   private static final String PROFILES_KEY = "changetheworld.workspaces.v1";
+  private static final String PROXY_IMPORT_KEY = "changetheworld.proxy-import.v1";
 
   public Profiles.Library loadProfiles() {
     String json = data.getString(PROFILES_KEY);
@@ -49,6 +50,15 @@ public final class ProjectStore {
 
   public void saveReplay(Replayer.Config config) {
     data.setString(REPLAY_KEY, config.toJson());
+  }
+
+  ProxyImport.Options loadProxyImport() {
+    String json = data.getString(PROXY_IMPORT_KEY);
+    return json == null ? ProxyImport.Options.defaults() : ProxyImport.Options.fromJson(json);
+  }
+
+  void saveProxyImport(ProxyImport.Options options) {
+    data.setString(PROXY_IMPORT_KEY, options.toJson());
   }
 
   /** Hosts CTW pinned in Burp's hostname overrides, so Back online removes only those. */

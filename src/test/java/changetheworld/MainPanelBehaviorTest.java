@@ -20,6 +20,50 @@ import org.junit.jupiter.api.Test;
 
 class MainPanelBehaviorTest {
   @Test
+  void focusingEditorReturnsFromHeadersToContent() throws Exception {
+    Fixture fixture = new Fixture();
+    try {
+      fixture.createPanel();
+      onEdt(() -> {
+        JTabbedPane response = (JTabbedPane) named(fixture.panel, "rule.responseTabs");
+        response.setSelectedIndex(response.indexOfTab("Headers & cache"));
+        ((JToggleButton) named(fixture.panel, "rules.focusEditor")).doClick();
+        assertEquals("Content", response.getTitleAt(response.getSelectedIndex()));
+      });
+    } finally { fixture.close(); }
+  }
+
+  @Test
+  void resizingRuleColumnKeepsHitsAtTheRightEdge() throws Exception {
+    Fixture fixture = new Fixture();
+    try {
+      fixture.createPanel();
+      onEdt(() -> {
+        JTable table = (JTable) named(fixture.panel, "rules.table");
+        var columns = table.getColumnModel();
+        var headerRenderer = columns.getColumn(2).getHeaderRenderer();
+        if (headerRenderer == null) headerRenderer = table.getTableHeader().getDefaultRenderer();
+        JLabel heading = (JLabel) headerRenderer.getTableCellRendererComponent(
+            table, "Hits", false, false, -1, 2);
+        assertEquals(SwingConstants.RIGHT, heading.getHorizontalAlignment(),
+            "Hits heading must align with its numeric values");
+        for (int width : new int[] {330, 520, 900, 330}) {
+          table.setSize(width, 250);
+          table.doLayout();
+          // Emulate dragging the Rule column while the capped Hits column is at its maximum.
+          table.getTableHeader().setResizingColumn(columns.getColumn(1));
+          columns.getColumn(1).setWidth(180);
+          table.doLayout();
+          assertEquals(width, columns.getTotalColumnWidth(), "Table must fill width " + width);
+          var lastCell = table.getCellRect(-1, table.getColumnCount() - 1, true);
+          assertEquals(width, lastCell.x + lastCell.width);
+          table.getTableHeader().setResizingColumn(null);
+        }
+      });
+    } finally { fixture.close(); }
+  }
+
+  @Test
   void saveRunsBehindWorkspaceQueueLocksMutationsAndDoesNotReloadUnchangedEditor()
       throws Exception {
     Fixture fixture = new Fixture();

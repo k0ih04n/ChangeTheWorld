@@ -7,7 +7,8 @@ import changetheworld.ui.RowActions;
 import changetheworld.ui.StyledButton;
 import changetheworld.ui.Toast;
 import changetheworld.ui.UiTheme;
-import changetheworld.ui.WrapLayout;
+import changetheworld.ui.TableStyle;
+import changetheworld.ui.UiLayout;
 import java.awt.*;
 import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
@@ -44,10 +45,11 @@ final class RouterPanel extends JPanel {
   private final JComboBox<Route.HostHeader> hostHeader =
       new JComboBox<>(Route.HostHeader.values());
   private final JCheckBox stripAuth = new JCheckBox("Strip Authorization and Cookie");
-  private final JCheckBox rewriteResponse = new JCheckBox("Rewrite redirects and cookies to client host");
+  private final JCheckBox rewriteResponse = new JCheckBox("Map redirects & cookies to client");
   private final JCheckBox inScope = new JCheckBox("Only in Target scope");
   private final JLabel error = new JLabel(" "), targetError = new JLabel(" ");
   private final RequestTransformPanel transforms = new RequestTransformPanel();
+  private final JTabbedPane details = new JTabbedPane();
   private RouterTestPanel testPanel;
   /** Route the form edits; null while composing a new one. */
   private UUID editing;
@@ -56,31 +58,25 @@ final class RouterPanel extends JPanel {
   RouterPanel(Workspace work) {
     super(new BorderLayout(6, 6));
     this.work = work;
-    setBorder(BorderFactory.createEmptyBorder(6, 8, 6, 8));
+    setBorder(BorderFactory.createEmptyBorder(8, 10, 8, 10));
     Color red = UiTheme.pick(new Color(0xB42318), new Color(0xF87171));
     error.setForeground(red);
     targetError.setForeground(red);
     targetError.setVisible(false);
 
-    JPanel left = new JPanel(new WrapLayout(FlowLayout.LEFT, 8, 2));
-    left.add(enabled);
-    left.add(new JLabel("Profile"));
-    left.add(profile);
-    left.add(new JLabel("Tools"));
-    left.add(tools);
     enabled.addActionListener(e -> saveEnabled());
     profile.addActionListener(e -> profileMenu().show(profile, 0, profile.getHeight()));
     tools.addActionListener(e -> toolsMenu().show(tools, 0, tools.getHeight()));
     StyledButton newRoute = StyledButton.primary("+ New route");
+    newRoute.setName("routes.add");
     newRoute.addActionListener(e -> newRoute());
-    JPanel top = new JPanel(new BorderLayout());
-    top.add(left, BorderLayout.CENTER);
-    JPanel right = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 2));
-    right.add(newRoute);
-    top.add(right, BorderLayout.EAST);
+    JPanel top = UiLayout.toolbar(UiLayout.group(null, enabled),
+        UiLayout.group("Profile", profile), UiLayout.group("Tools", tools));
     add(top, BorderLayout.NORTH);
 
     table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+    table.setName("routes.table");
+    TableStyle.apply(table);
     table.getColumnModel().getColumn(0).setMaxWidth(36);
     table.getColumnModel().getColumn(1).setPreferredWidth(120);
     table.getColumnModel().getColumn(2).setPreferredWidth(260);
@@ -91,19 +87,26 @@ final class RouterPanel extends JPanel {
       editing = r.id();
       show(r);
     });
-    RowActions.on(table)
+    RowActions rowActions = RowActions.on(table)
         .add("New route", this::newRoute)
         .item("Duplicate", this::duplicate)
-        .edit(() -> name.requestFocusInWindow())
+        .edit(() -> {
+          details.setSelectedIndex(0);
+          name.requestFocusInWindow();
+        })
         .item("Enable / Disable", KeyStroke.getKeyStroke(KeyEvent.VK_SPACE, 0), this::toggle)
         .item("Move up", KeyStroke.getKeyStroke(KeyEvent.VK_UP, InputEvent.ALT_DOWN_MASK),
             () -> move(-1))
         .item("Move down", KeyStroke.getKeyStroke(KeyEvent.VK_DOWN, InputEvent.ALT_DOWN_MASK),
             () -> move(1))
         .copy("Copy target URL", row -> formatTarget(model.routes.get(row)))
-        .remove("Delete", this::deleteRoute)
-        .install();
+        .remove("Delete", this::deleteRoute);
+    rowActions.install();
+    JButton actions = StyledButton.neutral("Actions ▾");
+    actions.addActionListener(e -> rowActions.menu().show(actions, 0, actions.getHeight()));
     JPanel list = new JPanel(new BorderLayout(0, 2));
+    list.setMinimumSize(new Dimension(240, 0));
+    list.add(UiLayout.toolbar(UiLayout.group("Routes", newRoute, actions)), BorderLayout.NORTH);
     list.add(new JScrollPane(table), BorderLayout.CENTER);
     JLabel order = new JLabel("Top to bottom; the first matching route wins");
     order.setEnabled(false);
@@ -120,15 +123,19 @@ final class RouterPanel extends JPanel {
   }
 
   private JComponent form() {
-    JPanel match = section("Match");
+    JPanel match = section("Request match");
     int[] row = {0};
     addRow(match, row, "Name", name);
     addRow(match, row, "Host", pair(host, hostMode));
     addRow(match, row, "Path", pair(path, pathMode));
+    addRow(match, row, "Protocol", protocol);
+    addRow(match, row, "Ports", ports);
+    addRow(match, row, "Methods", methods);
+    addRow(match, row, "", inScope);
 
-    JPanel send = section("Send to");
+    JPanel send = section("Destination & headers");
     row[0] = 0;
-    JButton editTarget = new JButton("✎");
+    JButton editTarget = StyledButton.neutral("Configure…");
     editTarget.setToolTipText("Configure target details");
     editTarget.addActionListener(e -> {
       String edited = TargetEditor.edit(this, target.getText());
@@ -144,36 +151,27 @@ final class RouterPanel extends JPanel {
       @Override public void changedUpdate(DocumentEvent e) { checkTarget(); }
     });
 
-    JPanel advanced = section(null);
-    row[0] = 0;
-    addRow(advanced, row, "Protocol", protocol);
-    addRow(advanced, row, "Ports", ports);
-    addRow(advanced, row, "Methods", methods);
-    addRow(advanced, row, "", inScope);
-    addRow(advanced, row, "Host header", hostHeader);
-    addRow(advanced, row, "", stripAuth);
+    addRow(send, row, "Host header", hostHeader);
+    addRow(send, row, "", stripAuth);
     stripAuth.setToolTipText("Avoid sending one environment's credentials to another");
-    addRow(advanced, row, "", rewriteResponse);
+    addRow(send, row, "", rewriteResponse);
     rewriteResponse.setToolTipText("Map Location and Content-Location back to the client host; adjust Set-Cookie Domain and Secure");
-    JPanel advancedPage = new JPanel(new BorderLayout(0, 6));
-    advancedPage.add(advanced, BorderLayout.NORTH);
-    advancedPage.add(transforms, BorderLayout.CENTER);
     testPanel = new RouterTestPanel(work, () -> {
       int index = indexOf(editing);
       return fromForm(index < 0 ? null : model.routes.get(index));
     });
-    JTabbedPane details = new JTabbedPane();
-    details.addTab("Advanced", new JScrollPane(advancedPage));
+    JPanel fields = new JPanel(new BorderLayout(0, 8));
+    fields.setBorder(BorderFactory.createEmptyBorder(8, 8, 8, 8));
+    fields.add(match, BorderLayout.NORTH);
+    fields.add(send, BorderLayout.CENTER);
+    JPanel settingsPage = new JPanel(new BorderLayout());
+    settingsPage.add(fields, BorderLayout.NORTH);
+    details.setName("route.details");
+    details.addTab("Route settings", new JScrollPane(settingsPage));
+    details.addTab("Match & replace", new JScrollPane(transforms));
     details.addTab("Test", testPanel);
 
-    JPanel fields = new JPanel();
-    fields.setLayout(new BoxLayout(fields, BoxLayout.Y_AXIS));
-    for (JComponent c : List.of(match, send)) {
-      c.setAlignmentX(LEFT_ALIGNMENT);
-      fields.add(c);
-    }
-
-    JButton discard = new JButton("Discard");
+    JButton discard = StyledButton.neutral("Discard");
     discard.addActionListener(e -> discard());
     StyledButton save = StyledButton.primary("Save");
     save.setToolTipText("Save route (Ctrl+S)");
@@ -186,7 +184,7 @@ final class RouterPanel extends JPanel {
     foot.add(buttons, BorderLayout.EAST);
 
     JPanel form = new JPanel(new BorderLayout(0, 4));
-    form.add(fields, BorderLayout.NORTH);
+    form.setMinimumSize(new Dimension(0, 0));
     form.add(details, BorderLayout.CENTER);
     form.add(foot, BorderLayout.SOUTH);
     form.getInputMap(WHEN_ANCESTOR_OF_FOCUSED_COMPONENT)
@@ -339,7 +337,7 @@ final class RouterPanel extends JPanel {
   private void switchProfile(String p) {
     Router.Config c = work.router.config();
     if (!p.equals(c.active()))
-      activate(c.with(c.enabled(), p, c.profiles(), c.tools()), "Profile " + p + " active");
+      activate(c.with(c.enabled(), p, c.profiles(), c.tools()), "Active profile: " + p);
   }
 
   private void setTool(ToolType tool, boolean on) {
@@ -378,7 +376,7 @@ final class RouterPanel extends JPanel {
     }
     Router.Config next = c.withRoutes(n, routes);
     activate(next.with(next.enabled(), n, next.profiles(), next.tools()),
-        "Profile " + n + " created");
+        "Created profile: " + n);
   }
 
   private void renameProfile() {
@@ -502,6 +500,7 @@ final class RouterPanel extends JPanel {
   // ---- route actions -----------------------------------------------------------------------
 
   private void newRoute() {
+    details.setSelectedIndex(0);
     editing = null;
     table.clearSelection();
     show(null);
@@ -530,7 +529,7 @@ final class RouterPanel extends JPanel {
     else next.set(index, route);
     Router.Config c = work.router.config();
     editing = route.id();
-    if (activate(c.withRoutes(c.active(), next), "Route " + route.name() + " saved")) show(route);
+    if (activate(c.withRoutes(c.active(), next), "Saved route: " + route.name())) show(route);
     else editing = base == null ? null : base.id();
   }
 
@@ -540,7 +539,7 @@ final class RouterPanel extends JPanel {
     Route copy = copyOf(r, r.name() + " copy");
     List<Route> next = new ArrayList<>(model.routes);
     next.add(next.indexOf(r) + 1, copy);
-    replaceRoutes(next, copy, "Route " + copy.name() + " added");
+    replaceRoutes(next, copy, "Added route: " + copy.name());
   }
 
   private void toggle() {
@@ -554,7 +553,7 @@ final class RouterPanel extends JPanel {
     List<Route> next = new ArrayList<>(model.routes);
     next.remove(r);
     Router.Config c = work.router.config();
-    activate(c.withRoutes(c.active(), next), "Route " + r.name() + " deleted");
+    activate(c.withRoutes(c.active(), next), "Deleted route: " + r.name());
   }
 
   private void move(int delta) {
@@ -618,8 +617,8 @@ final class RouterPanel extends JPanel {
       List<Route> next = new ArrayList<>(routes);
       next.set(row, routes.get(row).withEnabled(Boolean.TRUE.equals(value)));
       Router.Config c = work.router.config();
-      activate(c.withRoutes(c.active(), next), "Route " + next.get(row).name()
-          + (Boolean.TRUE.equals(value) ? " on" : " off"));
+      activate(c.withRoutes(c.active(), next),
+          (Boolean.TRUE.equals(value) ? "Enabled route: " : "Disabled route: ") + next.get(row).name());
     }
   }
 }

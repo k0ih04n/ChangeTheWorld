@@ -285,8 +285,13 @@ public final class Router {
         HttpService.httpService(applied.toHost(), applied.toPort(), applied.toScheme().equals("https")));
     if (route.hostHeader() == Route.HostHeader.TARGET && applied.changesOrigin()) {
       String host = authority(applied.toScheme(), applied.toHost(), applied.toPort());
-      result = result.hasHeader("Host") ? result.withUpdatedHeader("Host", host) : result.withAddedHeader("Host", host);
+      boolean hasAuthority = result.hasHeader(":authority");
+      if (hasAuthority) result = result.withUpdatedHeader(":authority", host);
+      if (result.hasHeader("Host")) result = result.withUpdatedHeader("Host", host);
+      else if (!hasAuthority) result = result.withAddedHeader("Host", host);
     }
+    if (!applied.fromScheme().equals(applied.toScheme()) && result.hasHeader(":scheme"))
+      result = result.withUpdatedHeader(":scheme", applied.toScheme());
     if (route.stripAuth())
       for (var header : request.headers())
         if (header.name().equalsIgnoreCase("Authorization") || header.name().equalsIgnoreCase("Cookie"))

@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.5.6 — 2026-12-23
+
+- Fixed Proxy import into a fresh project, preserved capture order for replay-equivalent requests, and made recording timestamps strictly increasing across fast writes and reloads. Regex budgets now start after value loading, and timeout counts are shown separately.
+- Imported recordings with an invalid far-future timestamp no longer stop later recordings from being saved.
+- Clarified that Proxy history can contain locally generated or modified responses. Split Router handler tests into a top-level class so Surefire XML totals match the actual testcase count.
+- Added explicit Apply rules, Start importing and Cancel actions to the Proxy history import dialog. The dialog stays open with live scan/import progress and final or cancelled counts; cancellation preserves completed imports and refreshes the replay index. Progress timers stop on completion, error, close and unload.
+- Added project-local Proxy history import rules for request/response metadata, headers and bodies, AND/OR and NOT conditions, presets and Target scope filtering.
+- Added an editable import preview with explicit repeated-request selection (prefer 2xx with body, newest/oldest match, or manual), capture-time ordering, protected existing recordings and a pre-import snapshot. Filters are applied before choosing a repeated response.
+- Fixed Router initialization failing with `Invalid service` when a saved host pattern was used as a service address for the Test sample. Regex/wildcard patterns now use a reserved sample host, exact hosts are validated without DNS, and native sample errors leave Original editable with an inline message.
+- Fixed overlapping enable/disable confirmations across Router, Offline, Workspace, clipboard and project transfer actions. The latest message replaces the previous one at the bottom right of the owning window.
+- Notifications stay inside the usable screen, handle long Unicode text, and release their windows, timers and listeners when dismissed, when their source tab hides, or on unload. Action labels remain visible before long names.
+
+- Router updates an existing HTTP/2 `:authority` when targeting another origin, keeps a present Host header consistent, and updates an existing `:scheme` when the destination protocol changes. Keep original preserves the original authority.
+- Added request-handler regression checks for selected and unselected Proxy, Repeater, Intruder, Scanner, Extensions and Target traffic.
+- Grouped Mock response content, status, headers and cache policy under Response; request matching, conditions and the saved-rule tester stay together.
+- Moved New rule / New route and Actions menus beside their lists, with consistent Discard / Save buttons at the bottom right.
+- Split Router editing into Route settings, Match & replace and Test. New route and Edit open the route settings; Focus editor opens response content.
+- Separated Offline collection/import controls from replay mode, options and DNS actions, and made filtering expand with the window.
+- Standardized table spacing and resizing, and aligned Hits, Status, Size, Served and Recorded headings with their values.
+- Workspace controls move above the tabs when the window is narrow. Transform cards keep their buttons compact and visible while wide fields scroll independently.
+- Updated English and Vietnamese usage documentation. Configuration schemas are unchanged.
+
 ## 0.5.5 — 2026-12-17
 
 Thanks to [@k0ih04n](https://github.com/k0ih04n) for this release ([#4](https://github.com/nquangit/ChangeTheWorld/pull/4)).

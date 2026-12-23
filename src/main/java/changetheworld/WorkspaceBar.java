@@ -144,7 +144,7 @@ final class WorkspaceBar extends JPanel {
   private void switchTo(String name) {
     work.profiles().find(name).ifPresent(p -> work.activate(p, () -> {
       reload();
-      Toast.show(chip, "Workspace " + name + ": " + p.summary());
+      Toast.show(chip, "Active workspace: " + name + " · " + p.summary());
     }));
   }
 
@@ -175,7 +175,7 @@ final class WorkspaceBar extends JPanel {
     if (name.isEmpty()) return;
     work.saveProfiles(work.profiles().with(current(name)));
     reload();
-    Toast.show(chip, "Workspace " + name + " updated from current settings");
+    Toast.show(chip, "Updated workspace: " + name);
   }
 
   private void delete() {
@@ -184,6 +184,6 @@ final class WorkspaceBar extends JPanel {
     // Only the combination is removed; rules, routes and recordings stay.
     work.saveProfiles(work.profiles().without(name));
     reload();
-    Toast.show(chip, "Workspace " + name + " deleted (settings unchanged)");
+    Toast.show(chip, "Deleted workspace: " + name + " (settings unchanged)");
   }
 }

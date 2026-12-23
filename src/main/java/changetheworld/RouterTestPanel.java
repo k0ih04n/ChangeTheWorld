@@ -7,6 +7,8 @@ import burp.api.montoya.ui.editor.EditorOptions;
 import burp.api.montoya.ui.editor.HttpRequestEditor;
 import burp.api.montoya.ui.editor.HttpResponseEditor;
 import java.awt.*;
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -77,6 +79,7 @@ final class RouterTestPanel extends JPanel {
     split.setContinuousLayout(true);
     add(split, BorderLayout.CENTER);
     JPanel foot = new JPanel(new BorderLayout());
+    status.setName("route.testStatus");
     foot.add(status, BorderLayout.CENTER);
     foot.add(run, BorderLayout.EAST);
     add(foot, BorderLayout.SOUTH);
@@ -90,15 +93,36 @@ final class RouterTestPanel extends JPanel {
     testTarget = null;
     prepared = null;
     if (originalRequest == null && route != null) {
-      String host = route.host().isBlank() || route.host().contains("*")
-          ? "example.test" : route.host();
-      boolean https = route.protocol().equals("https");
-      originalRequest = HttpRequest.httpRequest(
-          HttpService.httpService(host, https ? 443 : 80, https),
-          "GET / HTTP/1.1\r\nHost: " + host + "\r\n\r\n");
-      originalEditor.setRequest(originalRequest);
+      try {
+        String host = sampleHost(route);
+        boolean https = route.protocol().equals("https");
+        HttpRequest sample = HttpRequest.httpRequest(
+            HttpService.httpService(host, https ? 443 : 80, https),
+            "GET / HTTP/1.1\r\nHost: " + host + "\r\n\r\n");
+        originalEditor.setRequest(sample);
+        originalRequest = sample;
+        status.setText("Sample request · edit Original to match the route · no request sent");
+      } catch (RuntimeException e) {
+        // A rejected sample must not prevent saved routes or the workspace from loading.
+        status.setText("Sample request unavailable. Paste an HTTP request in Original.");
+      }
     }
     showOriginal();
+  }
+
+  private static String sampleHost(Route route) {
+    String host = route.host().trim();
+    // Match patterns are not service addresses. URI parsing validates literals without DNS.
+    if (route.hostMode() == Rule.HostMode.EXACT && host.length() <= 253) {
+      try {
+        URI uri = new URI("http://" + host + "/");
+        if (!host.isEmpty() && host.equalsIgnoreCase(uri.getHost())
+            && uri.getRawUserInfo() == null && uri.getPort() == -1) return host;
+      } catch (URISyntaxException ignored) {
+        // Use a reserved sample host for values unsuitable for a native HTTP service.
+      }
+    }
+    return "example.test";
   }
 
   private void showOriginal() {
@@ -108,7 +132,7 @@ final class RouterTestPanel extends JPanel {
     if (originalRequest != null) {
       String host = originalRequest.headerValue("Host");
       setTarget("Target: " + (host == null || host.isBlank() ? "—" : host));
-    }
+    } else setTarget("Target: —");
   }
 
   private void showModified() {

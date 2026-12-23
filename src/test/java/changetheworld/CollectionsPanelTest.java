@@ -34,6 +34,12 @@ class CollectionsPanelTest {
           assertFalse(panel.backOnline.isVisible());
           assertEquals("Default ▾", panel.collection.getText());
           assertTrue(panel.missingHeader.getText().contains("Missing (0)"));
+          for (int column : new int[] {3, 5, 6, 7}) {
+            var renderer = panel.table.getColumnModel().getColumn(column).getHeaderRenderer();
+            var heading = (javax.swing.JLabel) renderer.getTableCellRendererComponent(
+                panel.table, panel.table.getColumnName(column), false, false, -1, column);
+            assertEquals(javax.swing.SwingConstants.RIGHT, heading.getHorizontalAlignment());
+          }
 
           panel.modes.get(Replay.Mode.STRICT).doClick();
           assertFalse(panel.goOffline.isVisible());

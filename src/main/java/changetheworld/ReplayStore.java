@@ -38,6 +38,7 @@ final class ReplayStore {
   private static final Gson GSON = new Gson();
 
   private static final int AUTO_KEEP = 10;
+  private static final long MAX_CLOCK_SKEW = 86_400_000L; // one day
 
   private record Coll(String key, PersistedObject obj, Map<String, Replay.Exchange> exchanges) {}
 
@@ -56,6 +57,7 @@ final class ReplayStore {
   private volatile long used; // written under the lock, read lock-free by the UI
   private long cached;
   private long lastSnapshot;
+  private long lastRecordedAt;
 
   ReplayStore(PersistedObject root, long quotaBytes) {
     this.quota = quotaBytes;
@@ -106,6 +108,7 @@ final class ReplayStore {
         if (e == null || !k.equals("e." + e.id()) || !blobSizes.containsKey(e.responseHash()))
           continue;
         into.put(e.id(), e);
+        noteRecordedAt(e.recordedAt());
         refs.merge(e.responseHash(), 1, Integer::sum);
       } catch (RuntimeException ignored) {
         // one bad entry never breaks loading
@@ -252,10 +255,19 @@ final class ReplayStore {
   }
 
   synchronized Replay.Exchange add(String collection, Replay.Draft d) {
+    return add(collection, d, false);
+  }
+
+  /** Null means an existing recording was protected; the check and insertion share the store lock. */
+  synchronized Replay.Exchange add(String collection, Replay.Draft d, boolean keepExisting) {
     Coll c = get(collection);
     String bodyHash = d.requestBody().length == 0 ? "" : sha256(d.requestBody());
+    if (keepExisting && c.exchanges.values().stream().anyMatch(e ->
+        e.method().equals(d.method()) && e.scheme().equalsIgnoreCase(d.scheme())
+            && e.host().equalsIgnoreCase(d.host()) && e.port() == d.port()
+            && e.path().equals(d.path()) && e.requestBodyHash().equals(bodyHash))) return null;
     return insert(c, exchange(UUID.randomUUID().toString(), d.method(), d.scheme(), d.host(),
-        d.port(), d.path(), bodyHash, d.rawResponse(), System.currentTimeMillis(), d.source()));
+        d.port(), d.path(), bodyHash, d.rawResponse(), nextRecordedAt(), d.source()));
   }
 
   /** Imports a recording keeping its identity, time and source; raw must hash to responseHash. */
@@ -273,7 +285,7 @@ final class ReplayStore {
     Replay.Exchange old = c.exchanges.get(exchangeId);
     if (old == null) throw new IllegalArgumentException("No exchange " + exchangeId);
     Replay.Exchange e = exchange(old.id(), old.method(), old.scheme(), old.host(), old.port(),
-        old.path(), old.requestBodyHash(), raw, System.currentTimeMillis(), "edited");
+        old.path(), old.requestBodyHash(), raw, nextRecordedAt(), "edited");
     refs.merge(e.responseHash(), 1, Integer::sum); // before release: the hash may be unchanged
     release(old.responseHash());
     c.obj.setString("e." + e.id(), GSON.toJson(e));
@@ -303,12 +315,24 @@ final class ReplayStore {
   private Replay.Exchange insert(Coll c, Replay.Exchange e) {
     c.obj.setString("e." + e.id(), GSON.toJson(e));
     c.exchanges.put(e.id(), e);
+    noteRecordedAt(e.recordedAt());
     refs.merge(e.responseHash(), 1, Integer::sum);
     // newest wins: drop older recordings of the same request in this collection
     for (Replay.Exchange old : List.copyOf(c.exchanges.values())) {
       if (old != e && sameRequest(old, e)) removeEntry(c, old);
     }
     return e;
+  }
+
+  /** Imported times are untrusted: one far in the future must not exhaust or skew the clock. */
+  private void noteRecordedAt(long at) {
+    if (at <= System.currentTimeMillis() + MAX_CLOCK_SKEW) lastRecordedAt = Math.max(lastRecordedAt, at);
+  }
+
+  /** Preserve add/edit order even within one millisecond and after reopening the project. */
+  private long nextRecordedAt() {
+    lastRecordedAt = Math.max(System.currentTimeMillis(), lastRecordedAt + 1);
+    return lastRecordedAt;
   }
 
   private Snap takeSnap(Coll c, String name, boolean auto) {
@@ -479,7 +503,7 @@ final class ReplayStore {
     }
   }
 
-  private static String sha256(byte[] b) {
+  static String sha256(byte[] b) {
     try {
       return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(b));
     } catch (NoSuchAlgorithmException e) {
