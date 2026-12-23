@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Router prepares the request before Mock matches it. Existing Mock rules that overlap a route need to match the routed host, port and path when those values change. A failing Router request transform drops the request before Mock can respond immediately. Offline recording and lookup still use the original request.
+- Added a table and editor for Router Request Match & Replace and a table for Mock Response Match & Replace. Mock Test can use a sample response, fetch upstream explicitly, or generate an immediate response locally.
+- Body replacements in Router and Mock preserve UTF-8 bytes and use the matching Content-Length. Mock decodes gzip and deflate for text body conditions and replacements. Unreadable bodies fail body conditions including NOT. The no-cache option also applies to Response Match & Replace.
+- Saved Offline Strict mode blocks requests from the selected tools while the replay index loads. It resumes normal replay once the index is ready.
+- Mock configuration saves use schema 4 and read schemas 1–3. Keep a backup before opening the project in an older extension version, which rejects schema 4 rather than interpreting Response Match & Replace as a full override.
+
 ## 0.5.6 — 2026-12-23
 
 - Fixed Proxy import into a fresh project, preserved capture order for replay-equivalent requests, and made recording timestamps strictly increasing across fast writes and reloads. Regex budgets now start after value loading, and timeout counts are shown separately.

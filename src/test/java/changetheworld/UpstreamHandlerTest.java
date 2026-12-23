@@ -149,6 +149,11 @@ class UpstreamHandlerTest {
 
     when(request.body()).thenReturn(mock(ByteArray.class));
     when(request.pathWithoutQuery()).thenReturn("/app.js");
+    var requestHeaders = List.of(
+        header("If-None-Match", "old"), header("Range", "bytes=0-10"), header("Cookie", "sample"));
+    when(request.headers()).thenReturn(requestHeaders);
+    when(request.withRemovedHeader(anyString())).thenReturn(request);
+    when(request.withAddedHeader(anyString(), anyString())).thenReturn(request);
     HttpResponse afterStatus = mock(HttpResponse.class, RETURNS_SELF);
     HttpResponse afterHeader = mock(HttpResponse.class);
     when(response.statusCode()).thenReturn((short) 200);
@@ -159,7 +164,10 @@ class UpstreamHandlerTest {
     assertSame(afterHeader, apply());
     verify(response).withStatusCode((short) 202);
     verify(afterStatus).withAddedHeader("X-Scenario", "preview");
-    verify(request, never()).withAddedHeader("Cache-Control", "no-cache");
+    verify(request).withRemovedHeader("If-None-Match");
+    verify(request).withRemovedHeader("Range");
+    verify(request, never()).withRemovedHeader("Cookie");
+    verify(request).withAddedHeader("Cache-Control", "no-cache");
   }
 
   @Test

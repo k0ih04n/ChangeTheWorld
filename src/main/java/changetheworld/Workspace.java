@@ -56,6 +56,7 @@ public final class Workspace implements AutoCloseable {
   private volatile javax.swing.JTabbedPane tabs;
   private volatile SettingsPanel settings;
   private volatile Profiles.Library profiles = Profiles.Library.empty();
+  private final Replayer.Config startupReplay;
 
   public Workspace(MontoyaApi api) {
     this(api, api.scope()::isInScope);
@@ -88,6 +89,17 @@ public final class Workspace implements AutoCloseable {
     }
     store = candidate;
     replayer = new Replayer(deferReplayStore ? null : openReplayStore(), this::record, inScope);
+    startupReplay = deferReplayStore && store != null ? readStartupReplay() : null;
+    if (startupReplay != null) replayer.guardStrictStartup(startupReplay);
+  }
+
+  private Replayer.Config readStartupReplay() {
+    try {
+      return store.loadReplay();
+    } catch (RuntimeException e) {
+      diagnostics.message("Saved Offline settings could not be read at startup.", true);
+      return null;
+    }
   }
 
   private ReplayStore openReplayStore() {
@@ -145,7 +157,7 @@ public final class Workspace implements AutoCloseable {
           if (closed.get()) return;
           if (store != null)
             try {
-              replayer.update(store.loadReplay());
+              replayer.update(startupReplay == null ? store.loadReplay() : startupReplay);
             } catch (RuntimeException e) {
               diagnostics.message(
                   "Saved offline settings could not be loaded; replay is off.", true);

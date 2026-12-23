@@ -36,6 +36,8 @@ The first enabled matching rule wins. A failing upstream-mode rule returns the o
 
 If Router sends `api.example.test/v1/users` to `uat.example.test/v2/users`, set the Mock conditions to `uat.example.test` and `/v2/users`. In the Mock rule's **Test** tab, enter the request as it would look after Router.
 
+Response Match & Replace supports UTF-8 text, including gzip and deflate responses. Body conditions inspect up to 64 KiB of decoded text. Body replacement accepts up to 1 MiB before and after decoding. Unsupported encodings, oversized bodies and invalid UTF-8 make body conditions fail even with NOT. Enable **Disable cache and conditional/range requests for this rule** if a matching request needs a fresh upstream response body instead of a 304.
+
 | Field | Options |
 |---|---|
 | Protocol | `http`, `https` or `any` |

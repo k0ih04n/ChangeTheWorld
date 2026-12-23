@@ -157,11 +157,12 @@ public final class OverrideHttpHandler implements HttpHandler, AutoCloseable {
       else diagnostics.message("Pending response capacity reached; response rewrite or recording skipped", true);
       return RequestToBeSentAction.continueWith(result, notes);
     }
-    if (rule == null || !rule.mockFullResponse())
+    if (rule == null)
       return RequestToBeSentAction.continueWith(result, notes);
     try {
+      Annotations preparedNotes = rule.mockFullResponse() ? note(notes, "CTW mock " + rule.name()) : notes;
       return RequestToBeSentAction.continueWith(
-          ResponseOverrides.prepare(result, rule), note(notes, "CTW mock " + rule.name()));
+          ResponseOverrides.prepare(result, rule), preparedNotes);
     } catch (Exception e) {
       diagnostics.message(
           "Request cache preparation failed (" + e.getClass().getSimpleName() + ")", true);

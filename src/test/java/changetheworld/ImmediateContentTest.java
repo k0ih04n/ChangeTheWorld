@@ -177,7 +177,7 @@ class ImmediateContentTest {
     old.remove("responseStatus");
     old.remove("responseHeaders");
     var migrated = Configuration.fromJson(root.toString());
-    assertEquals(3, migrated.schemaVersion());
+    assertEquals(Configuration.SCHEMA_VERSION, migrated.schemaVersion());
     assertEquals(Rule.ExecutionMode.UPSTREAM_RESPONSE, migrated.rules().getFirst().executionMode());
     assertEquals(200, migrated.rules().getFirst().responseStatus());
     var c = new Configuration(2, true, false, List.of(inline(202, "X-Test: backup")));

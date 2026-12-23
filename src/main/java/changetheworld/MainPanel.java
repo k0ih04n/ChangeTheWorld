@@ -682,7 +682,13 @@ public final class MainPanel extends JPanel implements AutoCloseable {
     if (mode == Rule.ResponseMode.MATCH_REPLACE && responseTransforms == null) {
       responseTransforms = new ResponseTransformPanel(work.api.userInterface(), this::changed);
       responseTransforms.setRules(storedResponseTransforms);
-      responseModes.add(responseTransforms, mode.name());
+      JCheckBox transformCache = new JCheckBox(cache.getText());
+      transformCache.setName("mock.transformNoCache");
+      transformCache.setModel(cache.getModel());
+      JPanel transformsPage = new JPanel(new BorderLayout());
+      transformsPage.add(UiLayout.group(null, transformCache), BorderLayout.NORTH);
+      transformsPage.add(responseTransforms, BorderLayout.CENTER);
+      responseModes.add(transformsPage, mode.name());
     }
     ((CardLayout) responseModes.getLayout()).show(responseModes, mode.name());
     refreshRuleTestMode();

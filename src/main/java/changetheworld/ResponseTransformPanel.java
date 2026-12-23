@@ -52,7 +52,10 @@ final class ResponseTransformPanel extends JPanel {
     this.changed = changed;
     setBorder(BorderFactory.createEmptyBorder(6, 4, 4, 4));
     JPanel header = new JPanel(new BorderLayout());
-    header.add(new JLabel("Response Match & Replace · top to bottom"), BorderLayout.WEST);
+    JLabel heading = new JLabel("Response Match & Replace · top to bottom");
+    heading.setToolTipText("Body rules support UTF-8 text with identity, gzip or deflate encoding. "
+        + "Unreadable bodies never match, including NOT conditions.");
+    header.add(heading, BorderLayout.WEST);
     JButton add = StyledButton.neutral("+ Add rule");
     add.addActionListener(e -> edit(-1));
     header.add(add, BorderLayout.EAST);

@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 import burp.api.montoya.MontoyaApi;
+import burp.api.montoya.core.ToolType;
 import burp.api.montoya.persistence.PersistedObject;
 import java.time.Duration;
 import java.util.List;
@@ -23,6 +24,8 @@ class WorkspaceTest {
     when(api.persistence().extensionData()).thenReturn(root);
     when(root.getChildObject(ReplayStore.KEY)).thenReturn(recordings);
     when(recordings.getChildObject("blobs")).thenReturn(blobs);
+    var strict = Replayer.Config.empty().with(Replay.Mode.STRICT, "Saved", List.of("PROXY"), false, null);
+    when(root.getString("changetheworld.replay.v1.config")).thenReturn(strict.toJson());
     when(root.getString("changetheworld.config.v1")).thenReturn("""
         {"schemaVersion":3,"enabled":true,"debug":false,"rules":[{
           "id":"00000000-0000-0000-0000-000000000001","enabled":true,"name":"Saved Mock",
@@ -44,6 +47,9 @@ class WorkspaceTest {
       Workspace work = Workspace.forExtension(api);
       try {
         verify(root, never()).getChildObject(ReplayStore.KEY);
+        var request = CoreTest.request("GET", "example.test", 443, "/test");
+        assertInstanceOf(Replayer.Blocked.class, work.replayer.decide(request, ToolType.PROXY, () -> null));
+        assertNull(work.replayer.decide(request, ToolType.REPEATER, () -> null));
         work.start();
         assertTrue(scanned.await(3, TimeUnit.SECONDS));
         assertFalse(scannedOnEdt.get());
@@ -54,6 +60,7 @@ class WorkspaceTest {
         assertEquals(202, rule.responseStatus());
         assertTrue(rule.mockFullResponse());
         assertTrue(rule.responseTransforms().isEmpty());
+        assertEquals(4, work.engine.configuration().schemaVersion());
         verify(root, never()).setString(eq("changetheworld.config.v1"), anyString());
       } catch (InterruptedException e) {
         Thread.currentThread().interrupt();

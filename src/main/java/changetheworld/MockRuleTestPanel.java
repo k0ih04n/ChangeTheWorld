@@ -177,7 +177,7 @@ final class MockRuleTestPanel extends JPanel {
     HttpResponse received = null;
     if (send) {
       ensureLiveAllowed(work);
-      HttpRequest outgoing = rule.mockFullResponse() ? ResponseOverrides.prepare(request, rule) : request;
+      HttpRequest outgoing = ResponseOverrides.prepare(request, rule);
       var exchange = work.api.http().sendRequest(outgoing);
       if (!exchange.hasResponse()) return new Outcome(null, null, "Matched · no upstream response");
       original = received = exchange.response();

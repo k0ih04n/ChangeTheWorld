@@ -1,7 +1,9 @@
 package changetheworld;
 
+import burp.api.montoya.core.ByteArray;
 import burp.api.montoya.http.message.requests.HttpRequest;
 import burp.api.montoya.http.message.responses.HttpResponse;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Locale;
@@ -44,10 +46,10 @@ public record ResponseTransform(String name, boolean enabled, List<Condition> co
             case STATUS -> List.of(Short.toString(response.statusCode()));
             case HEADER -> response.headers().stream().filter(h -> h.name().equalsIgnoreCase(key))
                 .map(h -> h.value()).toList();
-            case BODY -> response.body().length() <= 65536 && textBody(response)
-                ? bodyValues(response) : List.of();
+            case BODY -> "HEAD".equalsIgnoreCase(request.method()) ? List.of() : bodyValues(response);
             default -> List.of();
           };
+      if (field == Field.BODY && values.isEmpty()) return false;
       Pattern pattern = operator == Operator.REGEX ? Pattern.compile(value) : null;
       boolean found = values.stream().anyMatch(candidate -> switch (operator) {
         case EXISTS -> field != Field.BODY || !candidate.isEmpty();
@@ -120,26 +122,28 @@ public record ResponseTransform(String name, boolean enabled, List<Condition> co
           return result;
         case BODY:
           if (request.method().equalsIgnoreCase("HEAD") || withoutBody(response.statusCode())
-              || response.statusCode() == 206 || response.body().length() > RequestTransform.MAX_BODY_BYTES
-              || !textBody(response)) {
-            skipped.accept("Response body is unavailable, encoded, too large or not text");
+              || response.statusCode() == 206) {
+            skipped.accept("Response has no editable body");
             return response;
           }
-          String before = RequestTransform.decode(response.body().getBytes());
-          if (before == null) {
-            skipped.accept("Response body is not UTF-8");
+          String before;
+          try {
+            before = readTextBody(response, RequestTransform.MAX_BODY_BYTES);
+          } catch (IOException e) {
+            skipped.accept(e.getMessage());
             return response;
           }
           String after = RequestTransform.replace(before, action(field, key, mode, find, replacement));
           if (before.equals(after)) return response;
-          int length = after.getBytes(StandardCharsets.UTF_8).length;
-          if (length > RequestTransform.MAX_RESULT_BYTES)
+          byte[] bytes = after.getBytes(StandardCharsets.UTF_8);
+          if (bytes.length > RequestTransform.MAX_RESULT_BYTES)
             throw new IllegalArgumentException("Replacement body exceeds 16 MiB");
-          HttpResponse changed = response.withBody(after)
+          HttpResponse changed = response.withBody(ByteArray.byteArray(bytes))
+              .withRemovedHeader("Content-Encoding")
               .withRemovedHeader("ETag").withRemovedHeader("Content-MD5")
               .withRemovedHeader("Digest").withRemovedHeader("Content-Digest");
           return response.hasHeader("Content-Length")
-              ? changed.withUpdatedHeader("Content-Length", Integer.toString(length)) : changed;
+              ? changed.withUpdatedHeader("Content-Length", Integer.toString(bytes.length)) : changed;
         default:
           throw new IllegalStateException("Unsupported response field");
       }
@@ -187,17 +191,36 @@ public record ResponseTransform(String name, boolean enabled, List<Condition> co
   }
 
   private static List<String> bodyValues(HttpResponse response) {
-    String text = RequestTransform.decode(response.body().getBytes());
-    return text == null ? List.of() : List.of(text);
+    if (withoutBody(response.statusCode())) return List.of();
+    try {
+      return List.of(readTextBody(response, 64 * 1024));
+    } catch (IOException e) {
+      return List.of();
+    }
   }
 
-  private static boolean textBody(HttpResponse response) {
-    String encoding = response.headerValue("Content-Encoding");
-    if (encoding != null && !encoding.isBlank() && !encoding.equalsIgnoreCase("identity")) return false;
-    String type = Objects.requireNonNullElse(response.headerValue("Content-Type"), "")
-        .split(";", 2)[0].strip().toLowerCase(Locale.ROOT);
-    return type.startsWith("text/") || type.endsWith("+json") || type.endsWith("+xml")
+  private static String readTextBody(HttpResponse response, int decodedLimit) throws IOException {
+    String[] media = Objects.requireNonNullElse(response.headerValue("Content-Type"), "").split(";", -1);
+    String type = media[0].strip().toLowerCase(Locale.ROOT);
+    boolean text = type.startsWith("text/") || type.endsWith("+json") || type.endsWith("+xml")
         || Set.of("application/json", "application/xml", "application/javascript",
             "application/x-www-form-urlencoded").contains(type);
+    if (!text) throw new IOException("Response body is not a supported text type");
+    for (int i = 1; i < media.length; i++) {
+      String[] parameter = media[i].split("=", 2);
+      if (parameter.length == 2 && parameter[0].strip().equalsIgnoreCase("charset")) {
+        String charset = parameter[1].strip().replace("\"", "");
+        if (!charset.equalsIgnoreCase("UTF-8") && !charset.equalsIgnoreCase("UTF8"))
+          throw new IOException("Response declares a charset other than UTF-8");
+      }
+    }
+    ByteArray body = response.body();
+    if (body.length() > RequestTransform.MAX_BODY_BYTES)
+      throw new IOException("Encoded response body exceeds 1 MiB");
+    byte[] bytes = BodyDecoder.decode(body.getBytes(), response.headerValue("Content-Encoding"),
+        decodedLimit);
+    String value = RequestTransform.decode(bytes);
+    if (value == null) throw new IOException("Response body is not UTF-8");
+    return value;
   }
 }

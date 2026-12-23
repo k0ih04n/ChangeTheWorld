@@ -223,7 +223,7 @@ class CoreTest {
     assertEquals(c, Configuration.fromJson(c.toJson()));
     assertThrows(
         IllegalArgumentException.class,
-        () -> Configuration.fromJson("{\"schemaVersion\":4,\"rules\":[]}"));
+        () -> Configuration.fromJson("{\"schemaVersion\":5,\"rules\":[]}"));
     assertThrows(
         IllegalArgumentException.class,
         () -> Configuration.fromJson("{\"schemaVersion\":1,\"rules\":[{}]}"));

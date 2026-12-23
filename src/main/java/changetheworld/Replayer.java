@@ -91,6 +91,7 @@ public final class Replayer {
       List<Replay.Exchange> exchanges) {}
 
   private volatile ReplayStore store;
+  private volatile Config strictStartup;
   private final Executor background;
   private final java.util.function.Predicate<String> inScope;
   private final Map<String, java.util.concurrent.atomic.LongAdder> served =
@@ -121,6 +122,11 @@ public final class Replayer {
     store = persisted;
   }
 
+  /** Installed before the HTTP handler is registered. The index is still absent at this point. */
+  void guardStrictStartup(Config saved) {
+    if (saved.mode() == Replay.Mode.STRICT) strictStartup = saved;
+  }
+
   public Config config() {
     return snapshot.get().config;
   }
@@ -148,6 +154,8 @@ public final class Replayer {
     index.values().forEach(list -> list.sort(
         Comparator.comparingLong(Replay.Exchange::recordedAt).reversed()));
     snapshot.set(new Snapshot(config, Map.copyOf(index), Set.copyOf(origins), List.copyOf(exchanges)));
+    // A failed store load cannot turn a saved Strict mode into network passthrough.
+    if (store != null || config.mode() != Replay.Mode.STRICT) strictStartup = null;
     version.incrementAndGet();
   }
 
@@ -162,6 +170,9 @@ public final class Replayer {
   }
 
   public Decision decide(Rule.Request request, ToolType tool, Supplier<byte[]> body) {
+    Config loading = strictStartup;
+    if (loading != null && tool != null && loading.tools().contains(tool.name()))
+      return new Blocked(request.safeUrl());
     Snapshot current = snapshot.get();
     Config config = current.config;
     if (config.mode() == Replay.Mode.OFF || store == null || tool == null

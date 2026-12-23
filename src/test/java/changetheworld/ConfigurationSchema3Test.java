@@ -7,10 +7,10 @@ import org.junit.jupiter.api.Test;
 
 class ConfigurationSchema3Test {
   @Test
-  void migratesSchema1ExactRuleAndRoundTripsAsSchema3() {
+  void migratesSchema1ExactRuleAndRoundTripsAsCurrentSchema() {
     Configuration migrated = Configuration.fromJson(legacy(1, "EXACT", ""));
     Rule rule = migrated.rules().getFirst();
-    assertEquals(3, migrated.schemaVersion());
+    assertEquals(4, migrated.schemaVersion());
     assertEquals("443", rule.ports());
     assertEquals("GET", rule.methods());
     assertEquals(Rule.HostMode.EXACT, rule.hostMode());
@@ -35,7 +35,7 @@ class ConfigurationSchema3Test {
                 "REGEX",
                 ",\"executionMode\":\"IMMEDIATE\",\"responseStatus\":202,\"responseHeaders\":\"X-Test: yes\""));
     Rule rule = migrated.rules().getFirst();
-    assertEquals(3, migrated.schemaVersion());
+    assertEquals(4, migrated.schemaVersion());
     assertEquals(Rule.HostMode.REGEX, rule.hostMode());
     assertEquals(Rule.PathMode.REGEX, rule.pathMode());
     assertEquals(Rule.ExecutionMode.IMMEDIATE, rule.executionMode());
@@ -48,7 +48,7 @@ class ConfigurationSchema3Test {
   void rejectsFutureSchemaWithoutReturningPartialConfiguration() {
     assertThrows(
         IllegalArgumentException.class,
-        () -> Configuration.fromJson("{\"schemaVersion\":4,\"enabled\":true,\"debug\":false,\"rules\":[]}"));
+        () -> Configuration.fromJson("{\"schemaVersion\":5,\"enabled\":true,\"debug\":false,\"rules\":[]}"));
   }
 
   private String legacy(int schema, String mode, String execution) {

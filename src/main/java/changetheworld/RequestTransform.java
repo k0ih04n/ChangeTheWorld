@@ -1,5 +1,6 @@
 package changetheworld;
 
+import burp.api.montoya.core.ByteArray;
 import burp.api.montoya.http.message.requests.HttpRequest;
 import burp.api.montoya.http.message.params.HttpParameterType;
 import java.net.URLDecoder;
@@ -88,14 +89,15 @@ public record RequestTransform(
   public boolean matches(HttpRequest request) {
     if (!enabled) return false;
     for (Condition condition : conditions) {
-      boolean match = evaluate(condition, request);
+      List<String> values = values(condition.field(), condition.key(), request);
+      if (condition.field() == Field.BODY && values.isEmpty()) return false;
+      boolean match = evaluate(condition, values);
       if (condition.negate() ? match : !match) return false;
     }
     return true;
   }
 
-  private static boolean evaluate(Condition condition, HttpRequest request) {
-    List<String> values = values(condition.field(), condition.key(), request);
+  private static boolean evaluate(Condition condition, List<String> values) {
     if (condition.operator() == Operator.EXISTS)
       return condition.field() == Field.BODY
           ? !values.isEmpty() && !values.getFirst().isEmpty() : !values.isEmpty();
@@ -206,9 +208,12 @@ public record RequestTransform(
           yield request; // binary/compressed/large bodies are skipped
         String body = decode(request.body().getBytes());
         String value = replace(body, a);
-        if (value.getBytes(StandardCharsets.UTF_8).length > MAX_RESULT_BYTES)
+        byte[] bytes = value.getBytes(StandardCharsets.UTF_8);
+        if (bytes.length > MAX_RESULT_BYTES)
           throw new IllegalArgumentException("Replacement body exceeds 16 MiB");
-        yield request.withBody(value);
+        HttpRequest changed = request.withBody(ByteArray.byteArray(bytes));
+        yield request.hasHeader("Content-Length")
+            ? changed.withUpdatedHeader("Content-Length", Integer.toString(bytes.length)) : changed;
       }
       default -> throw new IllegalArgumentException("Unsupported replace field");
     };

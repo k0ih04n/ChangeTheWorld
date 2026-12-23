@@ -6,7 +6,7 @@ import java.util.*;
 
 public record Configuration(int schemaVersion, boolean enabled, boolean debug, List<Rule> rules) {
   public static final int MAX_JSON = 32 * 1024 * 1024;
-  public static final int SCHEMA_VERSION = 3;
+  public static final int SCHEMA_VERSION = 4;
   private static final Gson JSON =
       new GsonBuilder()
           .registerTypeAdapter(
@@ -105,7 +105,7 @@ public record Configuration(int schemaVersion, boolean enabled, boolean debug, L
     int schema = version.getAsInt();
     if (schema < 1 || schema > SCHEMA_VERSION)
       throw new IllegalArgumentException("Unsupported configuration schema");
-    if (schema < SCHEMA_VERSION) {
+    if (schema < 3) {
       JsonElement rules = root.get("rules");
       if (rules == null || !rules.isJsonArray())
         throw new IllegalArgumentException("Configuration rules must be an array");
@@ -122,8 +122,8 @@ public record Configuration(int schemaVersion, boolean enabled, boolean debug, L
         if (!rule.has("conditions")) rule.add("conditions", new JsonArray());
         if (!rule.has("inScopeOnly")) rule.addProperty("inScopeOnly", false);
       }
-      root.addProperty("schemaVersion", SCHEMA_VERSION);
     }
+    if (schema < SCHEMA_VERSION) root.addProperty("schemaVersion", SCHEMA_VERSION);
     return root;
   }
 
