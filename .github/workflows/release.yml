@@ -30,11 +30,14 @@ jobs:
           jar tf target/ChangeTheWorld-*.jar > jar.txt
           grep -qx 'Extension.class' jar.txt
           ! grep -q '^burp/api/montoya/' jar.txt
-      - name: Release notes from CHANGELOG
+      # Stable asset name, so .../releases/latest/download/ChangeTheWorld.jar always works.
+      - name: Stage release assets
         run: |
-          awk -v v="${GITHUB_REF_NAME#v}" '/^## /{p=($2==v)} p&&!/^## /' CHANGELOG.md | sed '/./,$!d' > notes.md
-          [ -s notes.md ] || { echo "CHANGELOG.md has no '## ${GITHUB_REF_NAME#v}' section"; exit 1; }
+          mkdir dist
+          cp "target/ChangeTheWorld-${GITHUB_REF_NAME#v}.jar" dist/ChangeTheWorld.jar
+          cd dist && sha256sum ChangeTheWorld.jar > SHA256SUMS.txt
+      # GitHub writes the notes: merged PRs, their authors, new contributors and the full changelog link.
       - name: Publish GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" target/ChangeTheWorld-*.jar --title "ChangeTheWorld $GITHUB_REF_NAME" --notes-file notes.md --verify-tag
+        run: gh release create "$GITHUB_REF_NAME" dist/ChangeTheWorld.jar dist/SHA256SUMS.txt --title "ChangeTheWorld $GITHUB_REF_NAME" --generate-notes --verify-tag

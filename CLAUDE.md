@@ -20,7 +20,7 @@ mvn -Dtest=UiTest -Dctw.uiPreview=true test   # renders target/ui-preview*.png (
 - Load `target/ChangeTheWorld-0.5.6.jar` in Burp, never `original-ChangeTheWorld-0.5.6.jar`. The jar must contain `Extension.class` and must not contain `burp/api/montoya/` (Montoya is `provided`; Gson and RSyntaxTextArea are shaded into `changetheworld.internal.*`).
 - Mockito runs as a Surefire `-javaagent` from the local Maven repo (see `pom.xml` argLine); a custom `-Dmaven.repo.local` must still contain mockito-core 5.20.0.
 - UI tests mock Burp's native editors and run Swing work on the EDT.
-- CI (`.github/workflows/ci.yml`) runs `mvn clean verify` plus the jar-content check on pushes to main and on PRs. Releasing: bump the pom `version` and `finalName`, add a `## <version> — <date>` section to CHANGELOG.md (it becomes the release notes; the workflow fails without it), then push a tag `v<version>`; `release.yml` refuses a tag that doesn't match the pom version and attaches the shaded jar to a GitHub release.
+- CI (`.github/workflows/ci.yml`) runs `mvn clean verify` plus the jar-content check on pushes to main and on PRs. Releasing: changes land on main through PRs (their titles and authors become the release notes); bump the pom `version` and `finalName`, add a `## <version> — <date>` section to CHANGELOG.md, then push a tag `v<version>`. `release.yml` refuses a tag that doesn't match the pom version and publishes `ChangeTheWorld.jar` and `SHA256SUMS.txt` with GitHub-generated notes (PRs, contributors, full changelog link).
 - Unit tests do not prove live Burp behavior; docs/MANUAL_TESTS.md needs a running Burp and must not be marked passed from unit tests.
 
 ## Architecture (big picture)
