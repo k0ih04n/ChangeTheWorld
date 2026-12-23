@@ -61,7 +61,12 @@ public final class MainPanel extends JPanel implements AutoCloseable {
   private final org.fife.ui.rsyntaxtextarea.RSyntaxTextArea inline;
   private final JTextArea activity = new JTextArea();
   private final CodeEditor sourceEditor;
+  private MockRuleTestPanel ruleTest;
   private final JTabbedPane detailTabs = new JTabbedPane();
+  private final JCheckBox mockFullResponse = new JCheckBox("Mock full response", true);
+  private final JPanel responseModes = new JPanel(new CardLayout());
+  private ResponseTransformPanel responseTransforms;
+  private List<ResponseTransform> storedResponseTransforms = List.of();
   private final JTabbedPane responseTabs = new JTabbedPane();
   private final JToggleButton rulesToggle = new JToggleButton("Rules", true),
       activityToggle = new JToggleButton("Activity"),
@@ -176,8 +181,8 @@ public final class MainPanel extends JPanel implements AutoCloseable {
     // The Actions button shares the row menu and keyboard shortcuts.
     RowActions ruleActions = RowActions.on(table)
         .add("New rule", () -> newDraft(defaultRule()))
-        .edit("Edit match & conditions", () -> {
-          if (selected() != null) detailTabs.setSelectedIndex(1);
+        .edit("Edit conditions", () -> {
+          if (selected() != null) detailTabs.setSelectedIndex(0);
         })
         .item("Duplicate", this::duplicate)
         .item("Enable / Disable", this::toggle)
@@ -312,8 +317,27 @@ public final class MainPanel extends JPanel implements AutoCloseable {
                 focus);
           }
         });
-    detailTabs.addTab("Response", response);
-    detailTabs.addTab("Match & conditions", matchingPanel());
+    JPanel responsePage = new JPanel(new BorderLayout(0, 3));
+    JPanel modeHeader = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 3));
+    mockFullResponse.setName("mock.fullResponse");
+    modeHeader.add(mockFullResponse);
+    mockFullResponse.addActionListener(e -> { updateResponseMode(); changed(); });
+    responsePage.add(modeHeader, BorderLayout.NORTH);
+    responseModes.add(response, Rule.ResponseMode.FULL.name());
+    responsePage.add(responseModes, BorderLayout.CENTER);
+    detailTabs.setName("mock.detailTabs");
+    detailTabs.addTab("Conditions", matchingPanel());
+    detailTabs.addTab("Response", responsePage);
+    JPanel testPage = new JPanel(new BorderLayout());
+    detailTabs.addTab("Test", testPage);
+    detailTabs.addChangeListener(e -> {
+      if (detailTabs.getSelectedComponent() != testPage) return;
+      if (ruleTest == null) {
+        ruleTest = new MockRuleTestPanel(work, this::captureDraft);
+        testPage.add(ruleTest, BorderLayout.CENTER);
+      }
+      refreshRuleTestMode();
+    });
     detail.add(detailTabs, BorderLayout.CENTER);
 
     JPanel actions = new JPanel(new BorderLayout(8, 0));
@@ -378,7 +402,7 @@ public final class MainPanel extends JPanel implements AutoCloseable {
     focusToggle.addActionListener(
         e -> {
           if (focusToggle.isSelected()) {
-            detailTabs.setSelectedIndex(0);
+            detailTabs.setSelectedIndex(1);
             responseTabs.setSelectedIndex(0);
           }
           updateLayout();
@@ -653,7 +677,28 @@ public final class MainPanel extends JPanel implements AutoCloseable {
     sourceEditor.setContentHint(contentType.getText(), path.getText());
   }
 
+  private void updateResponseMode() {
+    Rule.ResponseMode mode = responseMode();
+    if (mode == Rule.ResponseMode.MATCH_REPLACE && responseTransforms == null) {
+      responseTransforms = new ResponseTransformPanel(work.api.userInterface(), this::changed);
+      responseTransforms.setRules(storedResponseTransforms);
+      responseModes.add(responseTransforms, mode.name());
+    }
+    ((CardLayout) responseModes.getLayout()).show(responseModes, mode.name());
+    refreshRuleTestMode();
+  }
+
+  private Rule.ResponseMode responseMode() {
+    return mockFullResponse.isSelected() ? Rule.ResponseMode.FULL : Rule.ResponseMode.MATCH_REPLACE;
+  }
+
+  private void refreshRuleTestMode() {
+    if (ruleTest != null) ruleTest.setImmediate(mockFullResponse.isSelected()
+        && execution.getSelectedItem() == Rule.ExecutionMode.IMMEDIATE);
+  }
+
   private void updateExecutionControls() {
+    refreshRuleTestMode();
     boolean immediate = execution.getSelectedItem() == Rule.ExecutionMode.IMMEDIATE;
     responseMetadata.setVisible(
         immediate && type.getSelectedItem() != Rule.OverrideType.RAW_HTTP_RESPONSE);
@@ -1053,6 +1098,7 @@ public final class MainPanel extends JPanel implements AutoCloseable {
   }
 
   private void load(Rule r) {
+    if (ruleTest != null) ruleTest.invalidateResult();
     loading = true;
     try {
       loadMetadata(r);
@@ -1090,6 +1136,10 @@ public final class MainPanel extends JPanel implements AutoCloseable {
     enabled.setSelected(r.enabled());
     query.setSelected(r.matchQuery());
     conditions.setConditions(r.conditions());
+    mockFullResponse.setSelected(r.mockFullResponse());
+    storedResponseTransforms = r.responseTransforms();
+    if (responseTransforms != null) responseTransforms.setRules(storedResponseTransforms);
+    updateResponseMode();
     inScopeOnly.setSelected(r.inScopeOnly());
     cache.setSelected(r.noCache());
     execution.setSelectedItem(r.executionMode());
@@ -1110,7 +1160,7 @@ public final class MainPanel extends JPanel implements AutoCloseable {
     selectId(null);
     load(r);
     if (rawSeed != null) setRaw(rawSeed);
-    detailTabs.setSelectedIndex(0);
+    detailTabs.setSelectedIndex(rawSeed == null ? 0 : 1);
     responseTabs.setSelectedIndex(0);
     setDirty(true);
     status.setText("New rule — review scope and Save to activate");
@@ -1172,57 +1222,46 @@ public final class MainPanel extends JPanel implements AutoCloseable {
         });
   }
 
+  private java.util.function.Supplier<Rule> captureDraft() {
+    if (editing == null) throw new IllegalArgumentException("Select or add a Mock rule first.");
+    if (sourceEditor.isLoading()) throw new IllegalArgumentException("Editor is still loading");
+    Rule.OverrideType source = (Rule.OverrideType) type.getSelectedItem();
+    String content = source == Rule.OverrideType.RAW_HTTP_RESPONSE ? rawText() : inline.getText();
+    UUID id = editing;
+    boolean ruleEnabled = enabled.isSelected(), matchQuery = query.isSelected(), noCache = cache.isSelected();
+    String ruleName = name.getText(), scheme = (String) protocol.getSelectedItem();
+    String hostname = host.getText(), portRange = ports.getText();
+    String methodList = methods.getText(), requestPath = path.getText();
+    String localFile = file.getText(), mime = contentType.getText(), headers = responseHeaders.getText();
+    List<MatchCondition> matchConditions = conditions.conditions();
+    Rule.ResponseMode mode = responseMode();
+    List<ResponseTransform> transforms = responseTransforms == null
+        ? storedResponseTransforms : responseTransforms.rules();
+    int statusCode = ((Number) responseStatus.getValue()).intValue();
+    Rule.HostMode hostMatch = (Rule.HostMode) hostMode.getSelectedItem();
+    Rule.PathMode pathMatch = (Rule.PathMode) pathMode.getSelectedItem();
+    Rule.ExecutionMode runMode = (Rule.ExecutionMode) execution.getSelectedItem();
+    boolean scopeOnly = inScopeOnly.isSelected();
+    return () -> new Rule(id, ruleEnabled, ruleName, scheme, hostname, hostMatch, portRange,
+        methodList, requestPath, pathMatch, matchQuery, matchConditions, scopeOnly,
+        source, content, localFile, mime, noCache, runMode, statusCode, headers, mode, transforms);
+  }
+
   private void save() {
     if (pending) return;
-    Rule.OverrideType t = (Rule.OverrideType) type.getSelectedItem();
+    if (sourceEditor.isLoading()) {
+      status.setText("Editor is still loading");
+      return;
+    }
     try {
-      if (sourceEditor.isLoading()) {
-        status.setText("Editor is still loading");
-        return;
-      }
-      String content = t == Rule.OverrideType.RAW_HTTP_RESPONSE ? rawText() : inline.getText();
+      var draft = captureDraft();
       UUID savedId = editing;
       long savedRevision = editRevision;
-      boolean ruleEnabled = enabled.isSelected(), matchQuery = query.isSelected();
-      boolean noCache = cache.isSelected(), globallyEnabled = global.isSelected();
-      boolean diagnosticsEnabled = debug.isSelected();
-      String savedName = name.getText(), savedProtocol = (String) protocol.getSelectedItem();
-      String savedHost = host.getText(), savedPorts = ports.getText();
-      String savedMethods = methods.getText(), savedPath = path.getText();
-      String savedFile = file.getText(), savedContentType = contentType.getText();
-      String savedHeaders = responseHeaders.getText();
-      List<MatchCondition> savedConditions = conditions.conditions();
-      int savedStatus = ((Number) responseStatus.getValue()).intValue();
-      Rule.HostMode savedHostMode = (Rule.HostMode) hostMode.getSelectedItem();
-      Rule.PathMode savedPathMode = (Rule.PathMode) pathMode.getSelectedItem();
-      Rule.ExecutionMode savedExecution = (Rule.ExecutionMode) execution.getSelectedItem();
-      boolean savedInScopeOnly = inScopeOnly.isSelected();
+      boolean globallyEnabled = global.isSelected(), diagnosticsEnabled = debug.isSelected();
       Configuration base = config();
       applyConfiguration(
           () -> {
-            Rule saved =
-                new Rule(
-                    savedId,
-                    ruleEnabled,
-                    savedName,
-                    savedProtocol,
-                    savedHost,
-                    savedHostMode,
-                    savedPorts,
-                    savedMethods,
-                    savedPath,
-                    savedPathMode,
-                    matchQuery,
-                    savedConditions,
-                    savedInScopeOnly,
-                    t,
-                    content,
-                    savedFile,
-                    savedContentType,
-                    noCache,
-                    savedExecution,
-                    savedStatus,
-                    savedHeaders);
+            Rule saved = draft.get();
             List<Rule> rules = new ArrayList<>(base.rules());
             int index = -1;
             for (int i = 0; i < rules.size(); i++)
@@ -1233,26 +1272,23 @@ public final class MainPanel extends JPanel implements AutoCloseable {
                 Configuration.SCHEMA_VERSION, globallyEnabled, diagnosticsEnabled, rules);
           },
           applied -> {
+            Rule normalized = applied.rules().stream().filter(rule -> rule.id().equals(savedId))
+                .findFirst().orElseThrow();
             boolean unchanged = Objects.equals(editing, savedId) && editRevision == savedRevision;
-            if (unchanged && t == Rule.OverrideType.RAW_HTTP_RESPONSE)
+            if (unchanged && normalized.type() == Rule.OverrideType.RAW_HTTP_RESPONSE)
               try {
-                unchanged = content.equals(rawText());
+                unchanged = normalized.content().equals(rawText());
               } catch (RuntimeException e) {
                 unchanged = false;
               }
             if (unchanged) {
-              Rule normalized =
-                  applied.rules().stream()
-                      .filter(rule -> rule.id().equals(savedId))
-                      .findFirst()
-                      .orElseThrow();
               loading = true;
               try {
                 loadMetadata(normalized);
               } finally {
                 loading = false;
               }
-              if (t == Rule.OverrideType.RAW_HTTP_RESPONSE) setRaw(content);
+              if (normalized.type() == Rule.OverrideType.RAW_HTTP_RESPONSE) setRaw(normalized.content());
               setDirty(false);
               clearValidationError();
               status.setText("Rule saved and activated");

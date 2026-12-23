@@ -4,14 +4,66 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 import burp.api.montoya.MontoyaApi;
+import burp.api.montoya.persistence.PersistedObject;
 import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.*;
 import javax.swing.SwingUtilities;
 import org.junit.jupiter.api.Test;
 
 class WorkspaceTest {
+  @Test
+  void extensionRestoresTheOldMockRuleWithoutReadingRecordingsOnTheLoadingThread() throws Exception {
+    MontoyaApi api = mock(MontoyaApi.class, RETURNS_DEEP_STUBS);
+    PersistedObject root = mock(PersistedObject.class);
+    PersistedObject recordings = mock(PersistedObject.class);
+    PersistedObject blobs = mock(PersistedObject.class);
+    when(api.persistence().extensionData()).thenReturn(root);
+    when(root.getChildObject(ReplayStore.KEY)).thenReturn(recordings);
+    when(recordings.getChildObject("blobs")).thenReturn(blobs);
+    when(root.getString("changetheworld.config.v1")).thenReturn("""
+        {"schemaVersion":3,"enabled":true,"debug":false,"rules":[{
+          "id":"00000000-0000-0000-0000-000000000001","enabled":true,"name":"Saved Mock",
+          "protocol":"https","host":"example.test","hostMode":"EXACT","ports":"443",
+          "methods":"GET","path":"/test","pathMode":"EXACT","matchQuery":false,
+          "conditions":[],"inScopeOnly":false,"type":"INLINE_BODY","content":"legacy body",
+          "file":"","contentType":"","noCache":false,"executionMode":"IMMEDIATE",
+          "responseStatus":202,"responseHeaders":"X-Legacy: yes"
+        }]}
+        """);
+    CountDownLatch scanned = new CountDownLatch(1);
+    AtomicBoolean scannedOnEdt = new AtomicBoolean(true);
+    when(blobs.byteArrayKeys()).thenAnswer(call -> {
+      scannedOnEdt.set(SwingUtilities.isEventDispatchThread());
+      scanned.countDown();
+      return java.util.Set.of();
+    });
+    SwingUtilities.invokeAndWait(() -> {
+      Workspace work = Workspace.forExtension(api);
+      try {
+        verify(root, never()).getChildObject(ReplayStore.KEY);
+        work.start();
+        assertTrue(scanned.await(3, TimeUnit.SECONDS));
+        assertFalse(scannedOnEdt.get());
+        Rule rule = work.engine.configuration().rules().getFirst();
+        assertEquals("legacy body", rule.content());
+        assertEquals("X-Legacy: yes", rule.responseHeaders());
+        assertEquals(Rule.ExecutionMode.IMMEDIATE, rule.executionMode());
+        assertEquals(202, rule.responseStatus());
+        assertTrue(rule.mockFullResponse());
+        assertTrue(rule.responseTransforms().isEmpty());
+        verify(root, never()).setString(eq("changetheworld.config.v1"), anyString());
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        throw new AssertionError(e);
+      } finally {
+        work.close();
+      }
+    });
+  }
+
   @Test
   void workspaceControlsDoNotCoverTabsWhenWindowNarrows() throws Exception {
     SwingUtilities.invokeAndWait(() -> {

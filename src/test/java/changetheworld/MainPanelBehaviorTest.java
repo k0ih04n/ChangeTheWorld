@@ -20,6 +20,31 @@ import org.junit.jupiter.api.Test;
 
 class MainPanelBehaviorTest {
   @Test
+  void conditionsAreFirstAndResponseModeSwitchesWithoutRebuildingTheContentEditor() throws Exception {
+    Fixture fixture = new Fixture();
+    try {
+      fixture.createPanel();
+      onEdt(() -> {
+        JTabbedPane details = (JTabbedPane) named(fixture.panel, "mock.detailTabs");
+        assertEquals("Conditions", details.getTitleAt(0));
+        assertEquals("Response", details.getTitleAt(1));
+        details.setSelectedIndex(1);
+        JCheckBox mode = (JCheckBox) named(fixture.panel, "mock.fullResponse");
+        JTabbedPane original = (JTabbedPane) named(fixture.panel, "rule.responseTabs");
+        original.setSelectedIndex(1);
+        assertTrue(mode.isSelected());
+        mode.doClick();
+        assertFalse(original.getParent().isVisible());
+        var transformTable = named(fixture.panel, "mock.responseTransformTable");
+        assertTrue(SwingUtilities.getAncestorOfClass(ResponseTransformPanel.class, transformTable).isVisible());
+        mode.doClick();
+        assertTrue(original.getParent().isVisible());
+        assertEquals("Headers & cache", original.getTitleAt(original.getSelectedIndex()));
+      });
+    } finally { fixture.close(); }
+  }
+
+  @Test
   void focusingEditorReturnsFromHeadersToContent() throws Exception {
     Fixture fixture = new Fixture();
     try {

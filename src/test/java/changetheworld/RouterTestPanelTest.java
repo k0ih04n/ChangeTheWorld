@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 import burp.api.montoya.MontoyaApi;
+import burp.api.montoya.core.ByteArray;
 import burp.api.montoya.http.HttpService;
 import burp.api.montoya.http.message.requests.HttpRequest;
 import burp.api.montoya.internal.MontoyaObjectFactory;
@@ -76,6 +77,54 @@ class RouterTestPanelTest {
     return new Route(UUID.randomUUID(), true, "Saved route", "https", host, mode,
         "*", "*", "/", Rule.PathMode.PREFIX, List.of(), false, "https", "uat.test", 443,
         "", "", Route.HostHeader.TARGET, false, false);
+  }
+
+  @Test
+  void rulePreviewChecksTheCurrentDraftAgainstTheSampleWithoutSending() throws Exception {
+    HttpRequest request = mock(HttpRequest.class);
+    HttpRequest normalized = mock(HttpRequest.class);
+    HttpRequest modified = mock(HttpRequest.class);
+    when(original.getRequest()).thenReturn(request);
+    when(request.headerValue("Host")).thenReturn("api.test:8443");
+    when(request.withService(any())).thenAnswer(call -> {
+      HttpService service = call.getArgument(0);
+      assertEquals("api.test", service.host());
+      assertEquals(8443, service.port());
+      assertTrue(service.secure());
+      return normalized;
+    });
+    when(normalized.pathWithoutQuery()).thenReturn("/v1/users");
+    when(normalized.withPath("/v2/users")).thenReturn(modified);
+    ByteArray before = mock(ByteArray.class), after = mock(ByteArray.class);
+    when(before.getBytes()).thenReturn(new byte[] {1});
+    when(after.getBytes()).thenReturn(new byte[] {2});
+    when(normalized.toByteArray()).thenReturn(before);
+    when(modified.toByteArray()).thenReturn(after);
+    HttpRequestEditor output = api.userInterface().createHttpRequestEditor(EditorOptions.READ_ONLY);
+    var draft = new java.util.concurrent.atomic.AtomicReference<>(previewRule("/other"));
+
+    SwingUtilities.invokeAndWait(() -> {
+      var panel = new RequestTransformTestPanel(api.userInterface(), draft::get);
+      ((JComboBox<?>) CodeEditorTest.named(panel, "router.transformTestProtocol")).setSelectedIndex(1);
+      var preview = (JButton) CodeEditorTest.named(panel, "router.transformTestPreview");
+      var status = (JLabel) CodeEditorTest.named(panel, "router.transformTestStatus");
+      preview.doClick();
+      assertTrue(status.getText().startsWith("No match"));
+      verify(output, never()).setRequest(any());
+      draft.set(previewRule("/v1/users"));
+      preview.doClick();
+      verify(output).setRequest(modified);
+      assertTrue(status.getText().contains("previewed while Off"));
+    });
+    verify(api, never()).http();
+  }
+
+  private static RequestTransform previewRule(String path) {
+    return new RequestTransform(UUID.randomUUID(), false, "Draft",
+        List.of(new RequestTransform.Condition(RequestTransform.Field.PATH, "",
+            RequestTransform.Operator.EQUALS, path, false)),
+        new RequestTransform.Action(RequestTransform.Field.PATH, "",
+            RequestTransform.Mode.PREFIX, "/v1", "/v2"));
   }
 
   static Stream<Arguments> sampleHosts() {

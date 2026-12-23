@@ -4,12 +4,12 @@
 
 Extension Burp Suite viết bằng Java 21, dùng để **thay nội dung response đi qua Proxy** bằng văn bản UTF-8 nhập trực tiếp, bytes của một file trên máy, hoặc nguyên một HTTP response tự soạn. Build bằng **Maven**, dùng Montoya API **2026.7**.
 
-Extension không dựng mock server, không mở thêm cổng, không tunnel request và không gửi thêm request ra ngoài. Cấu hình SOCKS/upstream proxy của Burp giữ nguyên. Mỗi rule có hai chế độ:
+Extension dùng HTTP stack của Burp và cấu hình SOCKS/upstream proxy hiện có. Khi bật **Mock full response**, rule có hai chế độ:
 
 - **Respond immediately**: chặn request khớp rule và trả ngay nội dung đã cấu hình bằng action `spoof` gốc của Montoya. Request không tới server.
 - **Replace upstream response** (mặc định): request vẫn đi tới server như bình thường, extension đợi response thật rồi thay body.
 
-Repeater, Intruder, Scanner và traffic do extension khác sinh ra **không** bị đụng tới. Chỉ traffic của Proxy được xử lý.
+**Mock chỉ áp dụng cho traffic Proxy.** Router và Offline có tùy chọn công cụ riêng, có thể áp dụng cho traffic từ các công cụ Burp khác.
 
 ## Build và cài đặt
 
@@ -67,6 +67,14 @@ HEAD ở chế độ immediate trả header/độ dài nhưng không có body. S
 Kết nối trình duyệt → Burp và chứng chỉ HTTPS vẫn phải hoạt động. Hành vi DNS/TLS, HTTP/2 thực tế và tương tác với SOCKS/upstream proxy cần kiểm tra trên bản Burp đang dùng. Tài nguyên không khớp rule vẫn đi ra mạng như thường; extension không biến cả ứng dụng thành offline trừ khi bạn cung cấp đủ mọi tài nguyên.
 
 ## Router, Offline và Workspace (0.4.0)
+
+### Luồng xử lý request
+
+1. **Router** áp dụng route đầu tiên khớp, chỉnh request và xác định đích gửi.
+2. **Mock** kiểm tra request Proxy đã qua Router. Nếu không có route khớp, Mock kiểm tra request gốc. **Respond immediately** trả response tại chỗ ở bước này.
+3. **Offline** tra bản ghi theo request gốc của client. Nếu cần gọi server, Burp gửi request đã qua Router. **Replace upstream response** hoặc **Response Match & Replace** xử lý response theo rule Mock đã chọn. Điều kiện trên **Request** trong bảng Response Match & Replace đọc request đã qua Router.
+
+Nếu Router gửi `api.example.test/v1/users` sang `uat.example.test/v2/users`, hãy đặt Conditions của Mock theo `uat.example.test` và `/v2/users`. Trong tab **Test** của rule Mock, nhập request ở dạng sau Router để mô phỏng đúng đầu vào. **Replace upstream response** có thể thay response của bản ghi Offline. **Response Match & Replace** chạy với response thật từ upstream.
 
 - **Router**: chuyển request khớp sang host, scheme hoặc port khác, đi qua chính HTTP stack của Burp. Header `Host` mặc định đổi theo đích. Mỗi route có nhiều rule **Request Match & Replace** chạy theo thứ tự; mỗi rule hỗ trợ nhiều điều kiện trên path, method, host, protocol, port, header, query param hoặc body và tối đa 32 Replace chạy lần lượt. Điều kiện của mỗi rule được kiểm tra một lần; Replace sau nhận request đã được Replace trước sửa. Tab **Test** dùng editor HTTP gốc của Burp: Original sửa được, Modified chỉ đọc và cho xem trước request cùng đích gửi; Response chỉ đọc ở cột rộng bằng Request. Bấm **Run** để gửi request thật và xem response. Tùy chọn Rewrite redirects and cookies giúp ánh xạ Location, Content-Location và cookie từ target về host client. Mặc định chỉ áp cho Proxy; có thể tick thêm Repeater, Intruder, Scanner. Nếu biến đổi request lỗi, request bị dừng và ghi diagnostics.
 - **Offline**: lưu response vào collection ngay trong project, lấy từ Proxy history, file HAR hoặc menu chuột phải. Các chế độ:

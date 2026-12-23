@@ -1,5 +1,6 @@
 package changetheworld;
 
+import burp.api.montoya.http.message.requests.HttpRequest;
 import java.util.*;
 import java.util.function.LongSupplier;
 
@@ -9,8 +10,10 @@ final class PendingOverrides {
   record Decision(
       Rule rule,
       Rule.Request request,
+      Rule.Request mockRequest,
       Router.Applied route,
       byte[] recordBody,
+      HttpRequest transformInput,
       long expires,
       long weight) {}
 
@@ -57,6 +60,11 @@ final class PendingOverrides {
 
   synchronized boolean put(int id, Rule rule, Rule.Request request, Router.Applied route,
       byte[] recordBody) {
+    return put(id, rule, request, request, route, recordBody, null);
+  }
+
+  synchronized boolean put(int id, Rule rule, Rule.Request request, Rule.Request mockRequest,
+      Router.Applied route, byte[] recordBody, HttpRequest transformInput) {
     expire();
     long weight =
         1024L
@@ -67,11 +75,13 @@ final class PendingOverrides {
                             + rule.responseHeaders().length()
                             + rule.file().length()
                             + rule.path().length())
-                    + request.path().length())
-            + (recordBody == null ? 0 : recordBody.length);
+                    + request.path().length()
+                    + (mockRequest == request ? 0 : mockRequest.path().length()))
+            + (recordBody == null ? 0 : recordBody.length)
+            + (transformInput == null ? 0 : (long) transformInput.bodyOffset() + transformInput.body().length());
     if (entries.containsKey(id) || entries.size() >= capacity || used + weight > budget)
       return false;
-    entries.put(id, new Decision(rule, request, route, recordBody, clock.getAsLong() + ttl, weight));
+    entries.put(id, new Decision(rule, request, mockRequest, route, recordBody, transformInput, clock.getAsLong() + ttl, weight));
     used += weight;
     return true;
   }

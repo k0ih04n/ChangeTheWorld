@@ -29,7 +29,9 @@ public record Rule(
     boolean noCache,
     ExecutionMode executionMode,
     int responseStatus,
-    String responseHeaders) {
+    String responseHeaders,
+    ResponseMode responseMode,
+    List<ResponseTransform> responseTransforms) {
   private static final long REGEX_BUDGET_NANOS = 50_000_000L;
   private static final String METHOD_TOKEN = "[!#$%&'*+.^_`|~0-9A-Z-]+";
 
@@ -45,6 +47,20 @@ public record Rule(
     private final String label;
     ExecutionMode(String label) { this.label = label; }
     @Override public String toString() { return label; }
+  }
+
+  public enum ResponseMode { FULL, MATCH_REPLACE }
+
+  public boolean mockFullResponse() { return responseMode == ResponseMode.FULL; }
+
+  public Rule(UUID id, boolean enabled, String name, String protocol, String host, HostMode hostMode,
+      String ports, String methods, String path, PathMode pathMode, boolean matchQuery,
+      List<MatchCondition> conditions, boolean inScopeOnly, OverrideType type, String content,
+      String file, String contentType, boolean noCache, ExecutionMode executionMode,
+      int responseStatus, String responseHeaders) {
+    this(id, enabled, name, protocol, host, hostMode, ports, methods, path, pathMode, matchQuery,
+        conditions, inScopeOnly, type, content, file, contentType, noCache, executionMode,
+        responseStatus, responseHeaders, ResponseMode.FULL, List.of());
   }
 
   public enum OverrideType { INLINE_BODY, LOCAL_FILE, RAW_HTTP_RESPONSE }
@@ -80,6 +96,10 @@ public record Rule(
 
   public Rule {
     Objects.requireNonNull(id, "Rule ID");
+    responseMode = Objects.requireNonNullElse(responseMode, ResponseMode.FULL);
+    responseTransforms = responseTransforms == null ? List.of() : List.copyOf(responseTransforms);
+    if (responseTransforms.size() > 32)
+      throw new IllegalArgumentException("A rule allows at most 32 response transforms");
     hostMode = Objects.requireNonNull(hostMode, "Host mode");
     pathMode = Objects.requireNonNull(pathMode, "Path mode");
     type = Objects.requireNonNull(type, "Override type");
@@ -114,13 +134,15 @@ public record Rule(
       throw new IllegalArgumentException("Invalid Content-Type");
     if (content.getBytes(StandardCharsets.UTF_8).length > Content.MAX_BODY)
       throw new IllegalArgumentException("Content exceeds 16 MiB");
-    if (type == OverrideType.LOCAL_FILE && (file.isBlank() || !Path.of(file).isAbsolute()))
+    if (responseMode == ResponseMode.FULL && type == OverrideType.LOCAL_FILE && (file.isBlank() || !Path.of(file).isAbsolute()))
       throw new IllegalArgumentException("Select an absolute file path");
-    if (executionMode == ExecutionMode.IMMEDIATE && containsTunnelMethod(methods))
+    if (responseMode == ResponseMode.FULL && executionMode == ExecutionMode.IMMEDIATE && containsTunnelMethod(methods))
       throw new IllegalArgumentException("Immediate rules do not support CONNECT or TRACE");
-    Content.validateResponseStatus(responseStatus);
-    Content.parseHeaders(responseHeaders);
-    if (type == OverrideType.RAW_HTTP_RESPONSE) Content.parseRaw(content);
+    if (responseMode == ResponseMode.FULL) {
+      Content.validateResponseStatus(responseStatus);
+      Content.parseHeaders(responseHeaders);
+      if (type == OverrideType.RAW_HTTP_RESPONSE) Content.parseRaw(content);
+    }
   }
 
   private static String required(String value, String field) {
@@ -298,7 +320,7 @@ public record Rule(
     return new Rule(
         copyId, copyEnabled, copyName, protocol, host, hostMode, ports, copyMethods, path,
         pathMode, matchQuery, conditions, copyInScopeOnly, type, content, file, contentType,
-        noCache, copyExecution, copyStatus, copyHeaders);
+        noCache, copyExecution, copyStatus, copyHeaders, responseMode, responseTransforms);
   }
 
   // UI-only compatibility accessors for the existing single-value editor.
@@ -359,7 +381,7 @@ public record Rule(
       if (!ports.isEmpty() && ports.stream().noneMatch(range -> range.contains(request.port())))
         return MatchResult.fail("port " + request.port() + " not in " + rule.ports);
       String method = request.method().toUpperCase(Locale.ROOT);
-      if (rule.executionMode == ExecutionMode.IMMEDIATE
+      if (rule.mockFullResponse() && rule.executionMode == ExecutionMode.IMMEDIATE
           && Set.of("CONNECT", "TRACE").contains(method))
         return MatchResult.fail("method " + method + " unsupported for immediate response");
       if (!methods.isEmpty() && !methods.contains(method))

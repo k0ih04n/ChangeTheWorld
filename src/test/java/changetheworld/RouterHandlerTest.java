@@ -5,6 +5,7 @@ import static org.mockito.Mockito.*;
 import static changetheworld.RouterTest.config;
 
 import burp.api.montoya.core.Annotations;
+import burp.api.montoya.core.ByteArray;
 import burp.api.montoya.core.ToolSource;
 import burp.api.montoya.core.ToolType;
 import burp.api.montoya.http.HttpService;
@@ -213,6 +214,54 @@ class RouterHandlerTest {
     when(request.withService(target)).thenThrow(new IllegalStateException("boom"));
     handler.handleHttpRequestToBeSent(request);
     assertSame(request, continued.getFirst()[0]);
+  }
+
+  @Test
+  void mockScopeAndResponseConditionsUseTheRoutedRequest() {
+    when(source.toolType()).thenReturn(ToolType.PROXY);
+    when(source.isFromTool(ToolType.PROXY)).thenReturn(true);
+    when(target.host()).thenReturn("uat.test");
+    when(target.port()).thenReturn(8443);
+    when(target.secure()).thenReturn(true);
+    when(request.pathWithoutQuery()).thenReturn("/login");
+    when(routed.httpService()).thenReturn(target);
+    when(routed.method()).thenReturn("GET");
+    when(routed.path()).thenReturn("/v2/login");
+    var routedHeader = RouterTestHeaders.header("X-Environment", "uat");
+    ByteArray routedBody = mock(ByteArray.class);
+    when(routed.headers()).thenReturn(List.of(routedHeader));
+    when(routed.body()).thenReturn(routedBody);
+
+    Route base = uat(false);
+    Route route = new Route(base.id(), base.enabled(), base.name(), base.protocol(),
+        base.host(), base.hostMode(), base.ports(), base.methods(), base.path(), base.pathMode(),
+        base.conditions(), base.inScopeOnly(), base.targetScheme(), base.targetHost(), base.targetPort(),
+        "/login", "/v2/login", base.hostHeader(), false, false);
+    when(request.withPath("/v2/login")).thenReturn(routed);
+    router.update(config(List.of("PROXY"), route));
+
+    var header = new ResponseTransform.Condition(ResponseTransform.Source.REQUEST,
+        ResponseTransform.Field.HEADER, "X-Environment", ResponseTransform.Operator.EQUALS, "uat", false);
+    var replace = new ResponseTransform.Action(ResponseTransform.Field.HEADER, "X-Mock-Edited",
+        RequestTransform.Mode.SET, "", "yes");
+    Rule mock = new Rule(UUID.randomUUID(), true, "Mock for UAT", "https", "uat.test", Rule.HostMode.EXACT,
+        "8443", "GET", "/v2/login", Rule.PathMode.EXACT, false, List.of(), false,
+        Rule.OverrideType.INLINE_BODY, "", "", "", false, Rule.ExecutionMode.UPSTREAM_RESPONSE, 200, "",
+        Rule.ResponseMode.MATCH_REPLACE, List.of(new ResponseTransform("Set header", true,
+            List.of(header), List.of(replace))));
+    engine.update(new Configuration(Configuration.SCHEMA_VERSION, true, false, List.of(mock)));
+
+    handler.handleHttpRequestToBeSent(request);
+    assertSame(routed, continued.getFirst()[0]);
+    verify(request).withPath("/v2/login");
+
+    HttpResponseReceived response = mock(HttpResponseReceived.class);
+    HttpResponse changed = mock(HttpResponse.class);
+    when(response.messageId()).thenReturn(7);
+    when(response.headers()).thenReturn(List.of());
+    when(response.withAddedHeader("X-Mock-Edited", "yes")).thenReturn(changed);
+    handler.handleHttpResponseReceived(response);
+    assertSame(changed, continued.getLast()[0]);
   }
 
   @Test

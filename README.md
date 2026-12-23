@@ -4,7 +4,7 @@
 
 A Java 21 Burp Suite extension for replacing **Proxy response bodies** with inline UTF-8 text, current local file bytes or a complete raw HTTP response. Built with **Maven** and Montoya **2026.7**.
 
-No local mock server, extra listening port, request tunneling or extra outbound request is used. Burp's SOCKS/upstream configuration is untouched. **Respond immediately suppresses a matching HTTP request and returns configured content using Montoya's native spoof action. Replace upstream response retains the original behavior and waits for upstream.** Repeater, Intruder, Scanner and extension-generated HTTP traffic are outside the handler's scope.
+The extension uses Burp's HTTP stack and existing SOCKS/upstream configuration. **Mock applies to Proxy traffic.** Router and Offline use their own tool settings, which can include traffic from other Burp tools.
 
 **Not the same as Proxy Match and Replace.** Burp's Match and Replace edits text inside messages that still go to the real server. ChangeTheWorld returns complete responses without contacting the server, serves bodies from local files, matches with structured rules and conditions, routes requests to another environment, and records/replays whole applications offline.
 
@@ -27,6 +27,14 @@ Open the **ChangeTheWorld** tab. Add a rule, edit the right-hand form and click 
 The compact multi-line rule list shows enabled state, name, methods, host/ports, path, override type, condition count and successful hit count. Type in the filter box to narrow the list by name, host, path, methods or ports. Click the **On** checkbox to enable/disable a rule. **Ctrl+N** creates a rule; with the list focused, **Ctrl+D** duplicates and **Delete** deletes (with confirmation). The row being edited shows **●** while it has unsaved changes. Saving validates and activates in the background; editing is locked until it finishes, and validation errors appear on the form.
 
 The first enabled matching rule wins. A failing upstream-mode rule returns the original response; a failing immediate rule returns a local error without contacting upstream. Later rules are not tried. Everything is decided once, when the request is sent.
+
+### Request flow
+
+1. **Router** applies the first matching route and prepares the destination and request.
+2. **Mock** matches the prepared Proxy request. If no route applies, it matches the original request. **Respond immediately** returns a local response at this point.
+3. **Offline** looks up recordings using the original client request. If the request goes upstream, Burp sends the prepared request. **Replace upstream response** or **Response Match & Replace** then processes the response using the selected Mock rule. Request conditions in Response Match & Replace use the prepared request.
+
+If Router sends `api.example.test/v1/users` to `uat.example.test/v2/users`, set the Mock conditions to `uat.example.test` and `/v2/users`. In the Mock rule's **Test** tab, enter the request as it would look after Router.
 
 | Field | Options |
 |---|---|
@@ -99,7 +107,7 @@ The **Offline** tab keeps collections of recorded responses inside the Burp proj
    Only hosts present in the collection are affected; other traffic passes through untouched.
 3. **Go offline** switches to Strict and pins every recorded host to `127.0.0.1` in Burp's hostname resolution overrides. Burp resolves DNS before extensions see a request, so this makes recorded hosts work with no network at all. **Back online** switches to Hybrid and removes only the overrides CTW added.
 
-Matching uses method + scheme + host + port + path + query. Query parameter order is ignored, and the *Ignored query params* list (cache busters like `_`, `ts`, `cb`) is dropped. Several recordings of the same POST are told apart by request body; otherwise the newest stored recording wins. HEAD is answered from the GET recording. Upstream-mode mock rules still apply on top of a replayed response, so a recorded app can be tweaked without editing the recording. Replayed items get a `CTW replay <collection> #<id>` note in Proxy history.
+Matching uses the original request's method, scheme, host, port, path and query. Query parameter order is ignored, and the *Ignored query params* list (cache busters like `_`, `ts`, `cb`) is dropped. Several recordings of the same POST are told apart by request body; otherwise the newest stored recording wins. HEAD is answered from the GET recording. A full **Replace upstream response** rule can overlay a replayed response. **Response Match & Replace** runs on live upstream responses. Replayed items get a `CTW replay <collection> #<id>` note in Proxy history.
 
 **Import from Proxy history**
 

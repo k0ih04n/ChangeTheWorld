@@ -111,7 +111,7 @@ public record RequestTransform(
     return false;
   }
 
-  private static List<String> values(Field field, String key, HttpRequest request) {
+  static List<String> values(Field field, String key, HttpRequest request) {
     return switch (field) {
       case PATH -> List.of(request.pathWithoutQuery());
       case METHOD -> List.of(request.method());
@@ -132,9 +132,17 @@ public record RequestTransform(
 
   /** Throws on mutation failure, allowing the caller to drop rather than send a partial request. */
   public HttpRequest apply(HttpRequest request) {
+    return apply(request, ignored -> {});
+  }
+
+  HttpRequest apply(HttpRequest request, java.util.function.Consumer<String> skipped) {
     HttpRequest result = request;
-    for (Action action : actions)
-      if (skipReason(result, action) == null) result = apply(result, action);
+    for (int i = 0; i < actions.size(); i++) {
+      Action action = actions.get(i);
+      String reason = skipReason(result, action);
+      if (reason == null) result = apply(result, action);
+      else skipped.accept("replace #" + (i + 1) + ": " + reason);
+    }
     return result;
   }
 
@@ -219,14 +227,14 @@ public record RequestTransform(
     return encoding != null && !encoding.isBlank() && !encoding.equalsIgnoreCase("identity");
   }
 
-  private static String decode(byte[] bytes) {
+  static String decode(byte[] bytes) {
     try {
       return StandardCharsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
           .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(bytes)).toString();
     } catch (CharacterCodingException e) { return null; }
   }
 
-  private static String replace(String value, Action action) {
+  static String replace(String value, Action action) {
     String result = switch (action.mode()) {
       case SET -> action.replacement();
       case REMOVE -> "";
@@ -240,7 +248,7 @@ public record RequestTransform(
     return result;
   }
 
-  private static String replaceLiteral(String value, String find, String replacement) {
+  static String replaceLiteral(String value, String find, String replacement) {
     StringBuilder result = new StringBuilder();
     int start = 0, hit;
     while ((hit = value.indexOf(find, start)) >= 0) {
@@ -253,7 +261,7 @@ public record RequestTransform(
     return result.toString();
   }
 
-  private static String replaceRegex(String value, String find, String replacement) {
+  static String replaceRegex(String value, String find, String replacement) {
     var matcher = regex(Pattern.compile(find), value);
     StringBuffer result = new StringBuffer();
     while (matcher.find()) {

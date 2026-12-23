@@ -274,7 +274,7 @@ final class ProjectBundle {
     return new Rule(r.id(), r.enabled(), r.name(), r.protocol(), r.host(), r.hostMode(),
         r.ports(), r.methods(), r.path(), r.pathMode(), r.matchQuery(), r.conditions(),
         r.inScopeOnly(), r.type(), r.content(), file, r.contentType(), r.noCache(),
-        r.executionMode(), r.responseStatus(), r.responseHeaders());
+        r.executionMode(), r.responseStatus(), r.responseHeaders(), r.responseMode(), r.responseTransforms());
   }
 
   private static String uniqueRuleName(List<Rule> rules, String base) {

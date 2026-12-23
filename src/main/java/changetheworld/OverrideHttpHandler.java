@@ -64,58 +64,25 @@ public final class OverrideHttpHandler implements HttpHandler, AutoCloseable {
   }
 
   /**
-   * Pipeline, decided once here: Mock (Proxy only; immediate wins outright), Replay (a hit is
-   * served locally with any upstream mock applied on top; a Strict miss is answered locally), then
-   * Router. Upstream mock, optional route rewrite and Hybrid recording keep a pending response decision.
+   * Router prepares the request, then Mock matches it for Proxy traffic. Immediate Mock returns
+   * locally. Otherwise, Offline uses the original request before any upstream send.
    */
   @Override
   public RequestToBeSentAction handleHttpRequestToBeSent(HttpRequestToBeSent original) {
     if (closed) return RequestToBeSentAction.continueWith(original, original.annotations());
-    Rule rule = null;
     Rule.Request request;
-    MatchInput input;
     try {
       request = ResponseOverrides.request(original);
-      input = new MatchInput(request, original);
-      if (original.toolSource().isFromTool(ToolType.PROXY))
-        rule = engine.match(input).orElse(null);
     } catch (Exception e) {
       diagnostics.message("Request matching failed (" + e.getClass().getSimpleName() + ")", true);
       return RequestToBeSentAction.continueWith(original, original.annotations());
     }
-    if (rule != null && rule.executionMode() == Rule.ExecutionMode.IMMEDIATE)
-      return immediate(original, rule, request);
-    Replayer.Decision replay = null;
-    if (replayer != null)
-      try {
-        replay =
-            replayer.decide(
-                request, original.toolSource().toolType(),
-                // bodies over 32 MiB are not copied (nor recorded), so they match no recorded body
-                () -> original.body().length() > ReplayStore.MAX_RESPONSE
-                    ? OVERSIZED_BODY : original.body().getBytes());
-      } catch (Exception e) {
-        diagnostics.message("Replay lookup failed (" + e.getClass().getSimpleName() + ")", true);
-      }
-    if (replay instanceof Replayer.Hit hit) return replay(original, hit, rule, request);
-    if (replay instanceof Replayer.Blocked) return offline(original, request, "CTW offline miss");
-    byte[] recordBody = null;
-    if (replay instanceof Replayer.Fetch fetch && fetch.record())
-      try {
-        // check the size before copying: a request body over 32 MiB is not recorded
-        if (original.body().length() <= ReplayStore.MAX_RESPONSE) recordBody = original.body().getBytes();
-      } catch (Exception e) {
-        diagnostics.message("Request body unavailable; response not recorded", true);
-      }
     Router.Applied route = null;
     try {
-      route = router.resolve(input, original.toolSource().toolType());
+      route = router.resolve(new MatchInput(request, original), original.toolSource().toolType());
     } catch (Exception e) {
       diagnostics.message("Route matching failed (" + e.getClass().getSimpleName() + ")", true);
     }
-    if (rule == null && route == null && recordBody == null)
-      return RequestToBeSentAction.continueWith(original, original.annotations());
-
     HttpRequest result = original;
     Annotations notes = original.annotations();
     if (route != null) {
@@ -140,16 +107,58 @@ public final class OverrideHttpHandler implements HttpHandler, AutoCloseable {
         route = null;
       }
     }
+
+    Rule rule = null;
+    Rule.Request mockRequest = request;
+    try {
+      if (original.toolSource().isFromTool(ToolType.PROXY)) {
+        if (result != original) mockRequest = ResponseOverrides.request(result);
+        rule = engine.match(new MatchInput(mockRequest, result)).orElse(null);
+      }
+    } catch (RuntimeException e) {
+      diagnostics.message("Mock matching failed (" + e.getClass().getSimpleName() + ")", true);
+    }
+    if (rule != null && rule.mockFullResponse() && rule.executionMode() == Rule.ExecutionMode.IMMEDIATE)
+      return immediate(result, rule, mockRequest, notes);
+
+    // Offline uses the client request so existing recordings remain addressable.
+    Replayer.Decision replay = null;
+    if (replayer != null)
+      try {
+        replay =
+            replayer.decide(
+                request, original.toolSource().toolType(),
+                // bodies over 32 MiB are not copied (nor recorded), so they match no recorded body
+                () -> original.body().length() > ReplayStore.MAX_RESPONSE
+                    ? OVERSIZED_BODY : original.body().getBytes());
+      } catch (Exception e) {
+        diagnostics.message("Replay lookup failed (" + e.getClass().getSimpleName() + ")", true);
+      }
+    if (replay instanceof Replayer.Hit hit)
+      return replay(original, hit, rule != null && rule.mockFullResponse() ? rule : null,
+          request, mockRequest);
+    if (replay instanceof Replayer.Blocked) return offline(original, request, "CTW offline miss");
+    byte[] recordBody = null;
+    if (replay instanceof Replayer.Fetch fetch && fetch.record())
+      try {
+        // check the size before copying: a request body over 32 MiB is not recorded
+        if (original.body().length() <= ReplayStore.MAX_RESPONSE) recordBody = original.body().getBytes();
+      } catch (Exception e) {
+        diagnostics.message("Request body unavailable; response not recorded", true);
+      }
     boolean needsResponse = rule != null || recordBody != null
         || (route != null && route.route().rewriteResponse());
-    if (needsResponse && !pending.put(original.messageId(), rule, request, route, recordBody)) {
+    HttpRequest transformInput = rule != null && !rule.mockFullResponse() ? result : null;
+    if (needsResponse && !pending.put(original.messageId(), rule, request, mockRequest, route,
+        recordBody, transformInput)) {
       if (rule != null)
         diagnostics.record(
-            rule, request, false, "Pending response capacity reached; upstream override skipped");
+            rule, mockRequest, false, "Pending response capacity reached; upstream override skipped");
       else diagnostics.message("Pending response capacity reached; response rewrite or recording skipped", true);
       return RequestToBeSentAction.continueWith(result, notes);
     }
-    if (rule == null) return RequestToBeSentAction.continueWith(result, notes);
+    if (rule == null || !rule.mockFullResponse())
+      return RequestToBeSentAction.continueWith(result, notes);
     try {
       return RequestToBeSentAction.continueWith(
           ResponseOverrides.prepare(result, rule), note(notes, "CTW mock " + rule.name()));
@@ -162,7 +171,8 @@ public final class OverrideHttpHandler implements HttpHandler, AutoCloseable {
 
   /** Serves a recording without contacting upstream; an upstream mock rule overlays it. */
   private RequestToBeSentAction replay(
-      HttpRequestToBeSent original, Replayer.Hit hit, Rule rule, Rule.Request request) {
+      HttpRequestToBeSent original, Replayer.Hit hit, Rule rule, Rule.Request request,
+      Rule.Request mockRequest) {
     Annotations notes =
         note(
             original.annotations(),
@@ -181,12 +191,12 @@ public final class OverrideHttpHandler implements HttpHandler, AutoCloseable {
     }
     if (rule != null)
       try {
-        response = ResponseOverrides.replace(response, rule, request);
+        response = ResponseOverrides.replace(response, rule, mockRequest);
         notes = note(notes, "CTW mock " + rule.name());
-        diagnostics.record(rule, request, true, null);
+        diagnostics.record(rule, mockRequest, true, null);
       } catch (Exception e) {
         diagnostics.record(
-            rule, request, false, "Mock over replay failed (" + e.getClass().getSimpleName() + ")");
+            rule, mockRequest, false, "Mock over replay failed (" + e.getClass().getSimpleName() + ")");
       }
     return RequestToBeSentAction.spoof(response, notes);
   }
@@ -217,16 +227,16 @@ public final class OverrideHttpHandler implements HttpHandler, AutoCloseable {
   }
 
   private RequestToBeSentAction immediate(
-      HttpRequestToBeSent original, Rule rule, Rule.Request request) {
+      HttpRequest input, Rule rule, Rule.Request request, Annotations notes) {
     boolean acquired = processing.tryAcquire();
     try {
       if (!acquired) throw new IllegalStateException("Override capacity reached");
       HttpResponse result =
           ResponseOverrides.nativeResponse(
-              Content.immediate(rule, request), original.httpVersion());
+              Content.immediate(rule, request), input.httpVersion());
       var action =
           RequestToBeSentAction.spoof(
-              result, note(original.annotations(), "CTW mock " + rule.name()));
+              result, note(notes, "CTW mock " + rule.name()));
       diagnostics.record(rule, request, true, null);
       return action;
     } catch (Exception | LinkageError e) {
@@ -247,13 +257,13 @@ public final class OverrideHttpHandler implements HttpHandler, AutoCloseable {
         if (request.method().equalsIgnoreCase("HEAD")) body = new byte[0];
         return RequestToBeSentAction.spoof(
             ResponseOverrides.nativeResponse(
-                new Content.Response(502, "Bad Gateway", headers, body), original.httpVersion()),
-            original.annotations());
+                new Content.Response(502, "Bad Gateway", headers, body), input.httpVersion()),
+            notes);
       } catch (Exception | LinkageError failure) {
         diagnostics.message(
             "Native local error response unavailable; request dropped to prevent upstream fallback",
             true);
-        return RequestToBeSentAction.drop(original.annotations());
+        return RequestToBeSentAction.drop(notes);
       }
     } finally {
       if (acquired) processing.release();
@@ -293,16 +303,25 @@ public final class OverrideHttpHandler implements HttpHandler, AutoCloseable {
     boolean acquired = processing.tryAcquire();
     try {
       if (!acquired) throw new IllegalStateException("Override capacity reached");
-      HttpResponse result = ResponseOverrides.replace(base, decision.rule(), decision.request());
+      Rule rule = decision.rule();
+      if (!rule.mockFullResponse()) {
+        HttpResponse modified = ResponseTransform.applyAll(rule.responseTransforms(),
+            decision.transformInput(), original, base,
+            reason -> diagnostics.message("Response rule skipped: " + reason, true)).response();
+        if (modified != base) diagnostics.record(rule, decision.mockRequest(), true, null);
+        return ResponseReceivedAction.continueWith(modified, modified == base ? original.annotations()
+            : note(original.annotations(), "CTW mock " + rule.name()));
+      }
+      HttpResponse result = ResponseOverrides.replace(base, rule, decision.mockRequest());
       var action = ResponseReceivedAction.continueWith(result, original.annotations());
-      diagnostics.record(decision.rule(), decision.request(), true, null);
+      diagnostics.record(decision.rule(), decision.mockRequest(), true, null);
       return action;
     } catch (Exception e) {
       String reason =
           e instanceof java.io.IOException
               ? e.getMessage()
               : "Response processing failed (" + e.getClass().getSimpleName() + ")";
-      diagnostics.record(decision.rule(), decision.request(), false, reason);
+      diagnostics.record(decision.rule(), decision.mockRequest(), false, reason);
       return ResponseReceivedAction.continueWith(base, original.annotations());
     } finally {
       if (acquired) processing.release();

@@ -123,7 +123,7 @@ public final class Content {
     return result;
   }
 
-  private static String reason(int status) {
+  static String reason(int status) {
     return switch (status) {
       case 200 -> "OK";
       case 201 -> "Created";

@@ -19,27 +19,95 @@ import org.junit.jupiter.api.Test;
 
 class RouterPanelTest {
   @Test
-  void transformCardsKeepButtonsCompactInTallEditors() throws Exception {
+  void transformTableKeepsControlsReachableAndReordersTheDraft() throws Exception {
     SwingUtilities.invokeAndWait(() -> {
-      var panel = new RequestTransformPanel();
-      var transform = new RequestTransform(java.util.UUID.randomUUID(), true, "API path", List.of(),
+      var panel = new RequestTransformPanel(mock(burp.api.montoya.ui.UserInterface.class));
+      var path = new RequestTransform(java.util.UUID.randomUUID(), true, "API path", List.of(),
           new RequestTransform.Action(RequestTransform.Field.PATH, "",
               RequestTransform.Mode.SET, "", "/v2/"));
-      panel.setTransforms(List.of(transform));
+      var header = new RequestTransform(java.util.UUID.randomUUID(), false, "Header", List.of(),
+          new RequestTransform.Action(RequestTransform.Field.HEADER, "X-Environment",
+              RequestTransform.Mode.SET, "", "test"));
+      panel.setTransforms(List.of(path, header));
+      var table = (JTable) CodeEditorTest.named(panel, "router.transformTable");
       for (int width : new int[] {440, 820}) {
         panel.setSize(width, 900);
         layout(panel);
-        var button = CodeEditorTest.named(panel, "router.transformConditionAdd");
-        assertTrue(button.getHeight() <= button.getPreferredSize().height + 2,
-            "Adding viewport height must not stretch the condition button");
-        assertEquals(List.of(transform), panel.transforms());
-        for (String action : List.of("router.transformAdd", "router.transformConditionAdd")) {
-          Component control = CodeEditorTest.named(panel, action);
-          var bounds = SwingUtilities.convertRectangle(control.getParent(), control.getBounds(), panel);
-          assertTrue(bounds.x >= 0 && bounds.x + bounds.width <= width,
-              "Transform controls must remain reachable at width " + width);
-        }
+        var add = CodeEditorTest.named(panel, "router.transformAdd");
+        var bounds = SwingUtilities.convertRectangle(add.getParent(), add.getBounds(), panel);
+        assertTrue(bounds.x >= 0 && bounds.x + bounds.width <= width);
+        var actions = table.getCellRect(0, 5, false);
+        assertTrue(table.getVisibleRect().contains(actions), "Row buttons should remain visible");
       }
+      assertEquals("All route requests", table.getValueAt(0, 3));
+      table.setRowHeight(16);
+      table.setRowHeight(0, 16);
+      assertTrue(table.editCellAt(0, 5));
+      assertTrue(table.getRowHeight(0) >= table.getEditorComponent().getPreferredSize().height,
+          "Burp's table row height must leave room for action buttons");
+      var buttons = (JPanel) table.getEditorComponent();
+      ((JButton) buttons.getComponent(2)).doClick();
+      assertEquals(List.of(header, path), panel.transforms());
+      table.setValueAt(true, 0, 1);
+      assertEquals(header.id(), panel.transforms().getFirst().id());
+      assertTrue(panel.transforms().getFirst().enabled());
+    });
+  }
+
+  @Test
+  void transformDialogKeepsInvalidEditsOpenAndOnlyAppliesOnSave() throws Exception {
+    org.junit.jupiter.api.Assumptions.assumeFalse(java.awt.GraphicsEnvironment.isHeadless());
+    SwingUtilities.invokeAndWait(() -> {
+      var panel = new RequestTransformPanel(mock(burp.api.montoya.ui.UserInterface.class));
+      var add = (JButton) CodeEditorTest.named(panel, "router.transformAdd");
+      AtomicReference<Throwable> failure = new AtomicReference<>();
+      Timer interact = new Timer(100, event -> {
+        JDialog dialog = java.util.Arrays.stream(java.awt.Window.getWindows())
+            .filter(w -> w instanceof JDialog d && d.isShowing() && d.getTitle().equals("Add rule"))
+            .map(JDialog.class::cast).findFirst().orElseThrow();
+        try {
+          var name = (JTextField) CodeEditorTest.named(dialog, "router.transformName");
+          var save = (JButton) CodeEditorTest.named(dialog, "router.transformSave");
+          name.setText("");
+          save.doClick();
+          assertTrue(dialog.isShowing());
+          assertTrue(panel.transforms().isEmpty());
+          name.setText("Rewrite path");
+          save.doClick();
+          assertFalse(dialog.isShowing());
+        } catch (Throwable t) {
+          failure.set(t);
+          dialog.dispose();
+        }
+      });
+      interact.setRepeats(false);
+      interact.start();
+      add.doClick();
+      if (failure.get() != null) throw new AssertionError(failure.get());
+      var rule = panel.transforms().getFirst();
+      assertEquals("Rewrite path", rule.name());
+      assertFalse(rule.enabled());
+
+      var table = (JTable) CodeEditorTest.named(panel, "router.transformTable");
+      assertTrue(table.editCellAt(0, 5));
+      var buttons = (JPanel) table.getEditorComponent();
+      Timer cancel = new Timer(100, event -> {
+        JDialog dialog = java.util.Arrays.stream(java.awt.Window.getWindows())
+            .filter(w -> w instanceof JDialog d && d.isShowing() && d.getTitle().equals("Edit rule"))
+            .map(JDialog.class::cast).findFirst().orElseThrow();
+        try {
+          ((JTextField) CodeEditorTest.named(dialog, "router.transformName")).setText("Unsaved");
+          ((JButton) CodeEditorTest.named(dialog, "router.transformCancel")).doClick();
+        } catch (Throwable t) {
+          failure.set(t);
+          dialog.dispose();
+        }
+      });
+      cancel.setRepeats(false);
+      cancel.start();
+      ((JButton) buttons.getComponent(0)).doClick();
+      if (failure.get() != null) throw new AssertionError(failure.get());
+      assertEquals(List.of(rule), panel.transforms());
     });
   }
 

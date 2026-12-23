@@ -48,7 +48,7 @@ final class RouterPanel extends JPanel {
   private final JCheckBox rewriteResponse = new JCheckBox("Map redirects & cookies to client");
   private final JCheckBox inScope = new JCheckBox("Only in Target scope");
   private final JLabel error = new JLabel(" "), targetError = new JLabel(" ");
-  private final RequestTransformPanel transforms = new RequestTransformPanel();
+  private final RequestTransformPanel transforms;
   private final JTabbedPane details = new JTabbedPane();
   private RouterTestPanel testPanel;
   /** Route the form edits; null while composing a new one. */
@@ -58,6 +58,7 @@ final class RouterPanel extends JPanel {
   RouterPanel(Workspace work) {
     super(new BorderLayout(6, 6));
     this.work = work;
+    transforms = new RequestTransformPanel(work.api.userInterface());
     setBorder(BorderFactory.createEmptyBorder(8, 10, 8, 10));
     Color red = UiTheme.pick(new Color(0xB42318), new Color(0xF87171));
     error.setForeground(red);
@@ -168,7 +169,7 @@ final class RouterPanel extends JPanel {
     settingsPage.add(fields, BorderLayout.NORTH);
     details.setName("route.details");
     details.addTab("Route settings", new JScrollPane(settingsPage));
-    details.addTab("Match & replace", new JScrollPane(transforms));
+    details.addTab("Match & replace", transforms);
     details.addTab("Test", testPanel);
 
     JButton discard = StyledButton.neutral("Discard");

@@ -21,6 +21,7 @@ class ReplayHandlerTest {
   MockedStatic<HttpResponse> factory;
   MockedStatic<ByteArray> bytes;
   Replayer replayer = mock(Replayer.class);
+  RuleEngine engine = new RuleEngine();
   OverrideHttpHandler handler;
   HttpRequestToBeSent request = mock(HttpRequestToBeSent.class);
   HttpResponse built = mock(HttpResponse.class, RETURNS_SELF);
@@ -29,7 +30,7 @@ class ReplayHandlerTest {
 
   @BeforeEach
   void setup() {
-    handler = new OverrideHttpHandler(new RuleEngine(), new Router(), replayer,
+    handler = new OverrideHttpHandler(engine, new Router(), replayer,
         new Diagnostics(mock(Logging.class)));
     actions = mockStatic(RequestToBeSentAction.class);
     responses = mockStatic(ResponseReceivedAction.class);
@@ -96,6 +97,28 @@ class ReplayHandlerTest {
     handler.handleHttpRequestToBeSent(request);
     assertEquals(List.of("spoof"), calls);
     assertTrue(new String(wire, StandardCharsets.UTF_8).startsWith("HTTP/1.1 504"));
+  }
+
+  @Test
+  void responseTransformsDoNotOverlayAnOfflineRecording() {
+    var tweak = new ResponseTransform("Header", true, List.of(),
+        List.of(new ResponseTransform.Action(ResponseTransform.Field.HEADER, "X-Scenario",
+            RequestTransform.Mode.SET, "", "upstream")));
+    var rule = new Rule(UUID.randomUUID(), true, "Test", "https", "shop.test", Rule.HostMode.EXACT,
+        "443", "GET", "/a", Rule.PathMode.EXACT, false, List.of(), false,
+        Rule.OverrideType.INLINE_BODY, "saved full override", "", "", false,
+        Rule.ExecutionMode.UPSTREAM_RESPONSE, 200, "", Rule.ResponseMode.MATCH_REPLACE, List.of(tweak));
+    engine.update(new Configuration(Configuration.SCHEMA_VERSION, true, false, List.of(rule)));
+    var exchange = new Replay.Exchange("abcdef123456", "GET", "https", "shop.test", 443,
+        "/a", "", 200, "", 1, "h", 0, "test");
+    byte[] recording = "HTTP/1.1 200 OK\r\n\r\nx".getBytes(StandardCharsets.ISO_8859_1);
+    decide(new Replayer.Hit(exchange, recording));
+
+    handler.handleHttpRequestToBeSent(request);
+
+    assertEquals(List.of("spoof"), calls);
+    verify(built).withHttpVersion("HTTP/1.1");
+    verifyNoMoreInteractions(built);
   }
 
   @Test

@@ -122,6 +122,47 @@ class UpstreamHandlerTest {
   }
 
   @Test
+  void responseTransformsMatchTheOriginalAndApplyInOrder() {
+    Rule fallback = CoreTest.rule();
+    var condition = new ResponseTransform.Condition(ResponseTransform.Source.RESPONSE,
+        ResponseTransform.Field.STATUS, "", ResponseTransform.Operator.EQUALS, "2xx", false);
+    var path = new ResponseTransform.Condition(ResponseTransform.Source.REQUEST,
+        ResponseTransform.Field.PATH, "", ResponseTransform.Operator.PREFIX, "/app.js", false);
+    var status = new ResponseTransform("Status", true, List.of(path, condition),
+        List.of(new ResponseTransform.Action(ResponseTransform.Field.STATUS, "",
+            RequestTransform.Mode.SET, "", "202")));
+    var header = new ResponseTransform("Header", true, List.of(new ResponseTransform.Condition(
+        ResponseTransform.Source.RESPONSE, ResponseTransform.Field.STATUS, "",
+        ResponseTransform.Operator.EQUALS, "200", false)),
+        List.of(new ResponseTransform.Action(ResponseTransform.Field.HEADER, "X-Scenario",
+            RequestTransform.Mode.SET, "", "preview")));
+    var rule = new Rule(fallback.id(), fallback.enabled(), fallback.name(), fallback.protocol(),
+        fallback.host(), fallback.hostMode(), fallback.ports(), fallback.methods(), fallback.path(),
+        fallback.pathMode(), fallback.matchQuery(), fallback.conditions(), fallback.inScopeOnly(),
+        fallback.type(), fallback.content(), fallback.file(), fallback.contentType(), true,
+        Rule.ExecutionMode.IMMEDIATE, fallback.responseStatus(), fallback.responseHeaders(),
+        Rule.ResponseMode.MATCH_REPLACE, List.of(status, header));
+    Configuration config = new Configuration(Configuration.SCHEMA_VERSION, true, false, List.of(rule));
+    Configuration reloaded = Configuration.fromJson(config.toJson());
+    assertEquals(rule, reloaded.rules().getFirst());
+    engine.update(reloaded);
+
+    when(request.body()).thenReturn(mock(ByteArray.class));
+    when(request.pathWithoutQuery()).thenReturn("/app.js");
+    HttpResponse afterStatus = mock(HttpResponse.class, RETURNS_SELF);
+    HttpResponse afterHeader = mock(HttpResponse.class);
+    when(response.statusCode()).thenReturn((short) 200);
+    when(response.withStatusCode((short) 202)).thenReturn(afterStatus);
+    when(afterStatus.statusCode()).thenReturn((short) 202);
+    when(afterStatus.headers()).thenReturn(List.of());
+    when(afterStatus.withAddedHeader("X-Scenario", "preview")).thenReturn(afterHeader);
+    assertSame(afterHeader, apply());
+    verify(response).withStatusCode((short) 202);
+    verify(afterStatus).withAddedHeader("X-Scenario", "preview");
+    verify(request, never()).withAddedHeader("Cache-Control", "no-cache");
+  }
+
+  @Test
   void noCacheRestrictedToExplicitMatch() {
     var headers =
         List.of(

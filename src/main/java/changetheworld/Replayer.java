@@ -90,7 +90,7 @@ public final class Replayer {
       Config config, Map<String, List<Replay.Exchange>> index, Set<String> origins,
       List<Replay.Exchange> exchanges) {}
 
-  private final ReplayStore store;
+  private volatile ReplayStore store;
   private final Executor background;
   private final java.util.function.Predicate<String> inScope;
   private final Map<String, java.util.concurrent.atomic.LongAdder> served =
@@ -115,6 +115,10 @@ public final class Replayer {
 
   public ReplayStore store() {
     return store;
+  }
+
+  void attachStore(ReplayStore persisted) {
+    store = persisted;
   }
 
   public Config config() {

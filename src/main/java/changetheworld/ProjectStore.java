@@ -25,6 +25,10 @@ public final class ProjectStore {
     this.data = data;
   }
 
+  ReplayStore openReplayStore(long quota) {
+    return new ReplayStore(data, quota);
+  }
+
   public Configuration load() {
     String json = data.getString(KEY);
     return json == null ? Configuration.empty() : Configuration.fromJson(json);
