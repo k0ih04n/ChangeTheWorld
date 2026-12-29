@@ -1,5 +1,9 @@
 package changetheworld;
 
+import burp.api.montoya.core.ByteArray;
+import burp.api.montoya.http.message.responses.HttpResponse;
+import burp.api.montoya.ui.editor.EditorOptions;
+import burp.api.montoya.ui.editor.HttpResponseEditor;
 import changetheworld.ui.StyledButton;
 import changetheworld.ui.UiTheme;
 import java.awt.*;
@@ -20,7 +24,9 @@ final class OfflineResponsePanel extends JPanel {
 
   private final Workspace work;
   private final Runnable editStateChanged;
-  private final JTextArea editor = new JTextArea();
+  private final CardLayout views = new CardLayout();
+  private final JPanel editorPane = new JPanel(views);
+  private HttpResponseEditor viewer, editor;
   private final JLabel title = UiTheme.noHtml(new JLabel("Response"));
   private final JLabel status = UiTheme.noHtml(new JLabel("Select one recording."));
   private final JTextField query = new JTextField(22);
@@ -31,8 +37,9 @@ final class OfflineResponsePanel extends JPanel {
   private final JButton cancel = StyledButton.neutral("Cancel");
   private Selection selection;
   private Display display;
+  private HttpResponse response;
   private boolean editing, saving;
-  private long generation;
+  private volatile long generation;
 
   private record Selection(String collection, Replay.Exchange exchange) {}
   record Display(String text, boolean editable, String note) {}
@@ -41,9 +48,6 @@ final class OfflineResponsePanel extends JPanel {
     super(new BorderLayout(5, 4));
     this.work = work;
     this.editStateChanged = editStateChanged;
-    editor.setName("offline.responseText");
-    editor.setFont(new Font(Font.MONOSPACED, Font.PLAIN, editor.getFont().getSize()));
-    editor.setMargin(new Insets(5, 6, 5, 6));
     JPanel header = new JPanel(new BorderLayout(5, 0));
     header.add(title, BorderLayout.CENTER);
     JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 4, 2));
@@ -55,35 +59,25 @@ final class OfflineResponsePanel extends JPanel {
     searchLabel.setLabelFor(query);
     search.add(searchLabel);
     search.add(query);
-    JButton previous = new JButton("Previous"), next = new JButton("Next");
-    previous.addActionListener(e -> findMatch(false));
-    next.addActionListener(e -> findMatch(true));
-    search.add(previous);
-    search.add(next);
+    JButton highlight = new JButton("Highlight");
+    highlight.addActionListener(e -> activeEditor().setSearchExpression(query.getText()));
+    search.add(highlight);
     search.setVisible(false);
     top.add(search, BorderLayout.SOUTH);
     add(top, BorderLayout.NORTH);
-    add(new JScrollPane(editor), BorderLayout.CENTER);
+    editorPane.add(new JLabel("No response selected", SwingConstants.CENTER), "empty");
+    add(editorPane, BorderLayout.CENTER);
     add(status, BorderLayout.SOUTH);
     setMinimumSize(new Dimension(0, 120));
 
     find.addActionListener(e -> openFind());
-    query.addActionListener(e -> findMatch(true));
+    query.addActionListener(e -> activeEditor().setSearchExpression(query.getText()));
     getInputMap(WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).put(KeyStroke.getKeyStroke("ctrl F"), "findResponse");
     getActionMap().put("findResponse", new AbstractAction() {
       @Override public void actionPerformed(java.awt.event.ActionEvent event) { openFind(); }
     });
-    edit.addActionListener(e -> {
-      editing = true;
-      controls();
-      editor.requestFocusInWindow();
-      editStateChanged.run();
-    });
-    cancel.addActionListener(e -> {
-      editing = false;
-      setDisplay(display);
-      editStateChanged.run();
-    });
+    edit.addActionListener(e -> beginEdit());
+    cancel.addActionListener(e -> finishEditing());
     save.addActionListener(e -> save());
     controls();
   }
@@ -104,8 +98,9 @@ final class OfflineResponsePanel extends JPanel {
     selection = next;
     long current = ++generation;
     display = null;
+    response = null;
+    query.setText("");
     search.setVisible(false);
-    editor.setText("");
     title.setText(next == null ? "Response"
         : next.collection() + " · " + next.exchange().method() + " " + next.exchange().url());
     title.setToolTipText(next == null ? null : next.exchange().url());
@@ -114,28 +109,81 @@ final class OfflineResponsePanel extends JPanel {
     if (next == null) return;
     ReplayStore store = work.replayer.store();
     work.background(() -> {
+      if (current != generation) return;
       byte[] raw = store == null ? null : store.response(next.exchange().responseHash());
-      Display loaded = raw == null ? new Display("", false, "Response data is unavailable.")
-          : display(raw, next.exchange().method());
+      if (raw == null) {
+        work.onEdt(() -> {
+          if (current == generation) status.setText("Response data is unavailable.");
+        });
+        return;
+      }
+      Display loaded = display(raw, next.exchange().method());
+      HttpResponse nativeResponse = nativeResponse(raw);
       work.onEdt(() -> {
-        if (current == generation) setDisplay(loaded);
+        if (current != generation) return;
+        try {
+          setDisplay(nativeResponse, loaded);
+        } catch (RuntimeException e) {
+          status.setText("Response editor could not open the recording.");
+        }
       });
     }, message -> {
       if (current == generation) status.setText(message);
     });
   }
 
-  private void setDisplay(Display loaded) {
+  private void setDisplay(HttpResponse nativeResponse, Display loaded) {
+    if (viewer == null) {
+      var view = work.api.userInterface().createHttpResponseEditor(EditorOptions.READ_ONLY);
+      editorPane.add(view.uiComponent(), "view");
+      viewer = view;
+    }
+    viewer.setResponse(nativeResponse);
+    viewer.setSearchExpression(query.getText());
+    response = nativeResponse;
     display = loaded;
-    editor.setText(loaded.text());
-    editor.setCaretPosition(0);
-    status.setText(loaded.note());
+    status.setText(loaded.editable() ? "Stored response" : loaded.note());
     controls();
   }
 
+  private static HttpResponse nativeResponse(byte[] raw) {
+    return HttpResponse.httpResponse(ByteArray.byteArray(raw));
+  }
+
+  private void beginEdit() {
+    try {
+      if (editor == null) {
+        var view = work.api.userInterface().createHttpResponseEditor();
+        editorPane.add(view.uiComponent(), "edit");
+        editor = view;
+      }
+      editor.setResponse(nativeResponse(serialize(display.text(), selection.exchange().method())));
+      editor.setSearchExpression(query.getText());
+      editing = true;
+      status.setText("Editing · gzip/deflate content is saved as plain UTF-8");
+      controls();
+      editStateChanged.run();
+    } catch (RuntimeException e) {
+      status.setText("Cannot edit · " + e.getMessage());
+    }
+  }
+
+  private void finishEditing() {
+    editing = false;
+    if (viewer != null) viewer.setSearchExpression(query.getText());
+    status.setText("Stored response");
+    controls();
+    editStateChanged.run();
+  }
+
+  private HttpResponseEditor activeEditor() {
+    return editing && !saving ? editor : viewer;
+  }
+
   private void controls() {
-    editor.setEditable(editing && !saving);
-    find.setEnabled(display != null && !display.text().isEmpty());
+    views.show(editorPane, response == null ? "empty" : editing && !saving ? "edit" : "view");
+    find.setEnabled(response != null && !saving);
+    query.setEnabled(response != null && !saving);
     edit.setVisible(!editing);
     edit.setEnabled(display != null && display.editable());
     save.setVisible(editing);
@@ -146,9 +194,20 @@ final class OfflineResponsePanel extends JPanel {
 
   private void save() {
     if (!editing || saving) return;
-    String text = editor.getText();
-    if (text.equals(display.text())) {
-      cancel.doClick();
+    byte[] edited;
+    try {
+      if (!editor.isModified()) {
+        finishEditing();
+        return;
+      }
+      HttpResponse message = editor.getResponse();
+      if (message == null) throw new IllegalArgumentException("Response is empty.");
+      ByteArray bytes = message.toByteArray();
+      if (bytes.length() > MAX_INLINE_BYTES + (64 << 10) + 4)
+        throw new IllegalArgumentException("Response exceeds the inline editing limit.");
+      edited = bytes.getBytes();
+    } catch (RuntimeException e) {
+      saveFailed(e.getMessage());
       return;
     }
     Selection target = selection;
@@ -157,23 +216,46 @@ final class OfflineResponsePanel extends JPanel {
     status.setText("Saving response…");
     work.background(() -> {
       try {
-        byte[] raw = serialize(text, target.exchange().method());
+        byte[] raw = serializeEdited(edited, target.exchange().method());
+        Display updated = display(raw, target.exchange().method());
+        HttpResponse updatedView = nativeResponse(raw);
         Replay.Exchange saved = work.replayer.store().saveEditedResponse(target.collection(), target.exchange(), raw);
         boolean refreshed = refreshReplay();
-        Display updated = display(raw, saved.method());
         work.onEdt(() -> {
           saving = false;
           editing = false;
           selection = new Selection(target.collection(), saved);
-          setDisplay(updated);
-          status.setText(refreshed ? "Response saved. Snapshot available under Snapshots."
-              : "Response saved, but the replay index could not refresh.");
+          try {
+            setDisplay(updatedView, updated);
+            status.setText(refreshed ? "Response saved. Snapshot available under Snapshots."
+                : "Response saved, but the replay index could not refresh.");
+          } catch (RuntimeException e) {
+            status.setText("Response saved, but the editor could not display it.");
+            controls();
+          }
           editStateChanged.run();
         });
       } catch (IllegalArgumentException | IllegalStateException | Replay.QuotaExceeded e) {
         work.onEdt(() -> saveFailed(e.getMessage()));
       }
     }, this::saveFailed);
+  }
+
+  static byte[] serializeEdited(byte[] bytes, String method) {
+    String head = new String(bytes, 0, Math.min(bytes.length, (64 << 10) + 4),
+        StandardCharsets.ISO_8859_1);
+    int boundary = head.indexOf("\r\n\r\n"), width = 4;
+    if (boundary < 0) {
+      boundary = head.indexOf("\n\n");
+      width = 2;
+    }
+    if (boundary < 0) throw new IllegalArgumentException("Response needs a blank line after its headers.");
+    int bodyStart = boundary + width;
+    if (bytes.length - bodyStart > MAX_INLINE_BYTES)
+      throw new IllegalArgumentException("Response body exceeds 1 MiB.");
+    String body = RequestTransform.decode(Arrays.copyOfRange(bytes, bodyStart, bytes.length));
+    if (body == null) throw new IllegalArgumentException("Edited response body is not valid UTF-8.");
+    return serialize(head.substring(0, bodyStart) + body, method);
   }
 
   private boolean refreshReplay() {
@@ -199,24 +281,6 @@ final class OfflineResponsePanel extends JPanel {
     query.selectAll();
   }
 
-  private void findMatch(boolean forward) {
-    String needle = query.getText();
-    if (needle.isEmpty()) return;
-    String text = editor.getText();
-    int last = text.length() - needle.length();
-    int start = forward ? Math.min(editor.getSelectionEnd(), last + 1)
-        : Math.min(editor.getSelectionStart() - 1, last);
-    for (int i = 0; i <= last; i++) {
-      int offset = Math.floorMod(start + (forward ? i : -i), last + 1);
-      if (!text.regionMatches(true, offset, needle, 0, needle.length())) continue;
-      editor.requestFocusInWindow();
-      editor.select(offset, offset + needle.length());
-      status.setText("Match at character " + (offset + 1));
-      return;
-    }
-    status.setText("No matches.");
-  }
-
   static Display display(byte[] raw, String method) {
     byte[] plain = Replayer.normalize(raw);
     String wire = new String(plain, 0, Math.min(plain.length, (64 << 10) + 4),
@@ -239,19 +303,19 @@ final class OfflineResponsePanel extends JPanel {
       if (name.equals("content-type")) media = line.substring(colon + 1);
       if (name.equals("content-length")) length = line.substring(colon + 1).trim();
       if (name.equals("transfer-encoding"))
-        return new Display(head, false, "Unsupported transfer encoding. Showing headers only.");
+        return new Display(head, false, "Unsupported transfer encoding. Body editing is disabled.");
       if (!FRAMING.contains(name)) editableHead.append(line).append('\n');
     }
     int bodyStart = boundary + width;
     if (plain.length - bodyStart > MAX_INLINE_BYTES)
-      return new Display(head, false, "Response body exceeds 1 MiB. Showing headers only.");
+      return new Display(head, false, "Response body exceeds 1 MiB. Body editing is disabled.");
     try {
       byte[] bytes = BodyDecoder.decode(Arrays.copyOfRange(plain, bodyStart, plain.length), encoding,
           MAX_INLINE_BYTES);
       String body = RequestTransform.decode(bytes);
       if (body == null || (bytes.length > 0 && !isUtf8Text(media))
           || body.chars().anyMatch(c -> c < 32 && c != '\r' && c != '\n' && c != '\t'))
-        return new Display(head, false, "Response body is binary or is not supported UTF-8 text. Showing headers only.");
+        return new Display(head, false, "Response body is binary or is not supported UTF-8 text. Body editing is disabled.");
       String statusLine = head.lines().findFirst().orElse("");
       if (!statusLine.matches("HTTP/[^ ]+ 204(?: .*|$)")) {
         if (method.equalsIgnoreCase("HEAD")) {
@@ -268,7 +332,7 @@ final class OfflineResponsePanel extends JPanel {
         return new Display(text, false, excluded.getMessage());
       }
     } catch (IOException e) {
-      return new Display(head, false, "Response body cannot be decoded for inline editing. Showing headers only.");
+      return new Display(head, false, "Response body cannot be decoded for inline editing. Body editing is disabled.");
     }
   }
 

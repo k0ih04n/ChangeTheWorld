@@ -86,7 +86,7 @@ Nếu Router gửi `api.example.test/v1/users` sang `uat.example.test/v2/users`,
 
   Ngoài ra có snapshot và khôi phục, so sánh hai bản bằng Comparer, sửa bằng IDE (mỗi lần lưu là áp ngay), export/import `.ctw.zip`. "Go offline" ghim các host đã ghi trong hostname overrides.
 
-  Chọn một dòng trong collection để xem response bên dưới bảng. **Find** tìm trong response, còn **Edit → Save** tạo snapshot trước khi cập nhật bản ghi. **Cancel** bỏ bản nháp. Khung này sửa được body văn bản UTF-8 tối đa 1 MiB, gồm gzip/deflate đọc được. Nếu không đọc hoặc không sửa được body, khung vẫn hiển thị headers.
+  Chọn một dòng trong collection để mở response trong editor gốc của Burp bên dưới bảng. **Find** dùng chức năng tìm kiếm của editor. **Edit → Save** tạo snapshot trước khi cập nhật bản ghi, còn **Cancel** bỏ bản nháp. Có thể sửa body UTF-8 tối đa 1 MiB, gồm gzip/deflate đọc được. Các response nhị phân vẫn xem được ở chế độ chỉ đọc.
 - **Workspace**: thanh trên cùng và menu ChangeTheWorld của Burp chuyển cả Mock, Route và Offline bằng một lần chọn. Tab **Settings** cạnh Offline có Export/Import project dạng `.ctw-project.zip`, cho chọn từng Mock rule và Route; Import mặc định thêm, có Override riêng theo nhóm. Gói project gồm cả bản ghi và snapshot Offline, cùng file cục bộ nếu chọn.
 - Proxy history có ghi chú `CTW mock …`, `CTW route …`, `CTW replay …`.
 

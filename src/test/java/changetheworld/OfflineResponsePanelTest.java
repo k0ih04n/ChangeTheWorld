@@ -45,4 +45,22 @@ class OfflineResponsePanelTest {
     assertThrows(IllegalArgumentException.class,
         () -> OfflineResponsePanel.serialize(view.text() + "body", "HEAD"));
   }
+
+  @Test
+  void nativeEditorBytesKeepUtf8BodyAndIso88591Headers() throws IOException {
+    var draft = new ByteArrayOutputStream();
+    draft.write("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nX-Note: café\r\nContent-Length: 1\r\n\r\n"
+        .getBytes(StandardCharsets.ISO_8859_1));
+    draft.write("Tiếng".getBytes(StandardCharsets.UTF_8));
+    byte[] saved = OfflineResponsePanel.serializeEdited(draft.toByteArray(), "GET");
+    var expected = new ByteArrayOutputStream();
+    expected.write(("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nX-Note: café\r\nContent-Length: "
+        + "Tiếng".getBytes(StandardCharsets.UTF_8).length + "\r\n\r\n")
+        .getBytes(StandardCharsets.ISO_8859_1));
+    expected.write("Tiếng".getBytes(StandardCharsets.UTF_8));
+    assertArrayEquals(expected.toByteArray(), saved);
+    draft.write(0xff);
+    assertThrows(IllegalArgumentException.class,
+        () -> OfflineResponsePanel.serializeEdited(draft.toByteArray(), "GET"));
+  }
 }
