@@ -35,11 +35,11 @@ final class OfflineResponsePanel extends JPanel {
   private final JButton edit = StyledButton.neutral("Edit");
   private final JButton save = StyledButton.primary("Save");
   private final JButton cancel = StyledButton.neutral("Cancel");
-  private Selection selection;
+  private volatile Selection selection;
   private Display display;
   private HttpResponse response;
   private boolean editing, saving;
-  private volatile long generation;
+  private boolean previewQueued;
 
   private record Selection(String collection, Replay.Exchange exchange) {}
   record Display(String text, boolean editable, String note) {}
@@ -96,7 +96,6 @@ final class OfflineResponsePanel extends JPanel {
 
   private void load(Selection next) {
     selection = next;
-    long current = ++generation;
     display = null;
     response = null;
     query.setText("");
@@ -106,30 +105,54 @@ final class OfflineResponsePanel extends JPanel {
     title.setToolTipText(next == null ? null : next.exchange().url());
     status.setText(next == null ? "Select one recording." : "Loading response…");
     controls();
-    if (next == null) return;
-    ReplayStore store = work.replayer.store();
+    queuePreview();
+  }
+
+  private void queuePreview() {
+    Selection queued = selection;
+    if (queued == null || previewQueued) return;
+    previewQueued = true;
     work.background(() -> {
-      if (current != generation) return;
-      byte[] raw = store == null ? null : store.response(next.exchange().responseHash());
-      if (raw == null) {
-        work.onEdt(() -> {
-          if (current == generation) status.setText("Response data is unavailable.");
-        });
-        return;
-      }
-      Display loaded = display(raw, next.exchange().method());
-      HttpResponse nativeResponse = nativeResponse(raw);
-      work.onEdt(() -> {
-        if (current != generation) return;
-        try {
-          setDisplay(nativeResponse, loaded);
-        } catch (RuntimeException e) {
-          status.setText("Response editor could not open the recording.");
+      Selection next = selection;
+      try {
+        ReplayStore store = work.replayer.store();
+        byte[] raw = next == null || store == null ? null : store.response(next.exchange().responseHash());
+        if (raw == null) {
+          work.onEdt(() -> finishPreview(next, null, null, "Response data is unavailable."));
+        } else {
+          Display loaded = display(raw, next.exchange().method());
+          // Present searchable plain text for encodings we can decode. Keep the stored bytes unchanged.
+          HttpResponse stored = nativeResponse(raw);
+          String encoding = stored.headerValue("Content-Encoding");
+          HttpResponse nativeResponse = loaded.editable()
+              && !"HEAD".equalsIgnoreCase(next.exchange().method())
+              && encoding != null && !encoding.isBlank() && !encoding.strip().equalsIgnoreCase("identity")
+              ? nativeResponse(serialize(loaded.text(), next.exchange().method(), false)) : stored;
+          work.onEdt(() -> finishPreview(next, nativeResponse, loaded, null));
         }
-      });
-    }, message -> {
-      if (current == generation) status.setText(message);
-    });
+      } catch (RuntimeException e) {
+        work.onEdt(() -> finishPreview(next, null, null, "Response editor could not open the recording."));
+      }
+    }, message -> finishPreview(queued, null, null, message));
+  }
+
+  private void finishPreview(Selection loaded, HttpResponse message, Display preview, String error) {
+    previewQueued = false;
+    if (loaded != selection) {
+      queuePreview();
+      return;
+    }
+    if (loaded == null) return;
+    if (message != null) {
+      try {
+        setDisplay(message, preview);
+        return;
+      } catch (RuntimeException e) {
+        error = "Response editor could not open the recording.";
+      }
+    }
+    selection = null; // Clicking the same row can retry.
+    status.setText(error);
   }
 
   private void setDisplay(HttpResponse nativeResponse, Display loaded) {
@@ -160,7 +183,8 @@ final class OfflineResponsePanel extends JPanel {
       editor.setResponse(nativeResponse(serialize(display.text(), selection.exchange().method())));
       editor.setSearchExpression(query.getText());
       editing = true;
-      status.setText("Editing · gzip/deflate content is saved as plain UTF-8");
+      status.setText("HEAD".equalsIgnoreCase(selection.exchange().method())
+          ? "Editing HEAD headers" : "Editing · gzip/deflate content is saved as plain UTF-8");
       controls();
       editStateChanged.run();
     } catch (RuntimeException e) {
@@ -282,6 +306,7 @@ final class OfflineResponsePanel extends JPanel {
   }
 
   static Display display(byte[] raw, String method) {
+    boolean headRequest = method.equalsIgnoreCase("HEAD");
     byte[] plain = Replayer.normalize(raw);
     String wire = new String(plain, 0, Math.min(plain.length, (64 << 10) + 4),
         StandardCharsets.ISO_8859_1);
@@ -304,21 +329,22 @@ final class OfflineResponsePanel extends JPanel {
       if (name.equals("content-length")) length = line.substring(colon + 1).trim();
       if (name.equals("transfer-encoding"))
         return new Display(head, false, "Unsupported transfer encoding. Body editing is disabled.");
-      if (!FRAMING.contains(name)) editableHead.append(line).append('\n');
+      if (!FRAMING.contains(name) || headRequest && name.equals("content-encoding"))
+        editableHead.append(line).append('\n');
     }
     int bodyStart = boundary + width;
     if (plain.length - bodyStart > MAX_INLINE_BYTES)
       return new Display(head, false, "Response body exceeds 1 MiB. Body editing is disabled.");
     try {
-      byte[] bytes = BodyDecoder.decode(Arrays.copyOfRange(plain, bodyStart, plain.length), encoding,
-          MAX_INLINE_BYTES);
+      byte[] bytes = bodyStart == plain.length ? new byte[0]
+          : BodyDecoder.decode(Arrays.copyOfRange(plain, bodyStart, plain.length), encoding, MAX_INLINE_BYTES);
       String body = RequestTransform.decode(bytes);
       if (body == null || (bytes.length > 0 && !isUtf8Text(media))
           || body.chars().anyMatch(c -> c < 32 && c != '\r' && c != '\n' && c != '\t'))
         return new Display(head, false, "Response body is binary or is not supported UTF-8 text. Body editing is disabled.");
       String statusLine = head.lines().findFirst().orElse("");
       if (!statusLine.matches("HTTP/[^ ]+ 204(?: .*|$)")) {
-        if (method.equalsIgnoreCase("HEAD")) {
+        if (headRequest) {
           if (length.matches("[0-9]+")) editableHead.append("Content-Length: ").append(length).append('\n');
         } else {
           editableHead.append("Content-Length: ").append(bytes.length).append('\n');
@@ -326,7 +352,7 @@ final class OfflineResponsePanel extends JPanel {
       }
       String text = editableHead.append('\n').append(body).toString();
       try {
-        Content.parseRaw(text);
+        Content.parseRaw(text, headRequest);
         return new Display(text, true, "Stored response · editable UTF-8 view");
       } catch (IllegalArgumentException excluded) {
         return new Display(text, false, excluded.getMessage());
@@ -354,27 +380,31 @@ final class OfflineResponsePanel extends JPanel {
   }
 
   static byte[] serialize(String text, String method) {
-    Content.Response parsed = Content.parseRaw(text);
+    return serialize(text, method, true);
+  }
+
+  private static byte[] serialize(String text, String method, boolean dropValidators) {
+    boolean headRequest = method.equalsIgnoreCase("HEAD");
+    Content.Response parsed = Content.parseRaw(text, headRequest);
     byte[] body = parsed.body();
     if (body.length > MAX_INLINE_BYTES) throw new IllegalArgumentException("Response body exceeds 1 MiB.");
-    if (method.equalsIgnoreCase("HEAD") && body.length != 0)
-      throw new IllegalArgumentException("A response to HEAD cannot contain a body.");
     StringBuilder head = new StringBuilder(text.substring(0, text.indexOf('\n')).stripTrailing()).append("\r\n");
     String representationLength = null;
     for (Content.Header h : parsed.headers()) {
       String lower = h.name().toLowerCase(Locale.ROOT);
       if (body.length > 0 && lower.equals("content-type") && !isUtf8Text(h.value()))
         throw new IllegalArgumentException("Inline editing requires a UTF-8 text Content-Type.");
-      if (!FRAMING.contains(lower) && !VALIDATORS.contains(lower))
+      if ((!FRAMING.contains(lower) || headRequest && lower.equals("content-encoding"))
+          && (!dropValidators || headRequest || !VALIDATORS.contains(lower)))
         head.append(h.name()).append(": ").append(h.value()).append("\r\n");
-      if (method.equalsIgnoreCase("HEAD") && lower.equals("content-length")) {
+      if (headRequest && lower.equals("content-length")) {
         if (representationLength != null || !h.value().matches("[0-9]+"))
           throw new IllegalArgumentException("Invalid Content-Length for HEAD.");
         representationLength = h.value();
       }
     }
     if (parsed.status() != 204) {
-      if (!method.equalsIgnoreCase("HEAD")) head.append("Content-Length: ").append(body.length).append("\r\n");
+      if (!headRequest) head.append("Content-Length: ").append(body.length).append("\r\n");
       else if (representationLength != null)
         head.append("Content-Length: ").append(representationLength).append("\r\n");
     }

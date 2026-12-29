@@ -115,6 +115,28 @@ class ReplayStoreTest {
   }
 
   @Test
+  void inlineEditsKeepTheirOwnUndoBudgetAndQuotaFailuresTakeNoSnapshot() {
+    ReplayStore store = new ReplayStore(root, 1 << 16);
+    store.create("api");
+    Replay.Exchange exchange = store.add("api", draft("/a", OK));
+    var deletion = store.snapshot("api", "Before delete", true);
+    var importing = store.snapshot("api", "Before import", true);
+    for (int i = 0; i < 12; i++) {
+      byte[] raw = ("HTTP/1.1 200 OK\r\n\r\n" + i).getBytes(StandardCharsets.UTF_8);
+      exchange = store.saveEditedResponse("api", exchange, raw);
+    }
+    var snapshots = store.snapshots("api");
+    assertEquals(7, snapshots.size());
+    assertTrue(snapshots.containsAll(List.of(deletion, importing)));
+    byte[] tooLarge = new byte[1 << 17];
+    new Random(13).nextBytes(tooLarge);
+    Replay.Exchange current = exchange;
+    assertThrows(Replay.QuotaExceeded.class, () -> store.saveEditedResponse("api", current, tooLarge));
+    assertEquals(snapshots, store.snapshots("api"));
+    assertEquals(List.of(current), store.exchanges("api"));
+  }
+
+  @Test
   void sameResponseInTwoCollectionsIsStoredOnce() {
     ReplayStore store = new ReplayStore(root, 1 << 20);
     store.create("one");

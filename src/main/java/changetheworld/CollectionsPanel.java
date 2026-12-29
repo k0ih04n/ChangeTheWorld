@@ -168,6 +168,12 @@ final class CollectionsPanel extends JPanel {
     table.getSelectionModel().addListSelectionListener(event -> {
       if (!event.getValueIsAdjusting() && !restoringSelection) showSelectedResponse();
     });
+    table.addMouseListener(new java.awt.event.MouseAdapter() {
+      @Override public void mouseClicked(java.awt.event.MouseEvent event) {
+        if (SwingUtilities.isLeftMouseButton(event) && table.rowAtPoint(event.getPoint()) >= 0)
+          showSelectedResponse();
+      }
+    });
     var exchanges = EmptyHint.wrap(table, EMPTY_HINT);
     exchanges.setMinimumSize(new Dimension(0, 80));
     JSplitPane center = new JSplitPane(JSplitPane.VERTICAL_SPLIT, exchanges, responseView);

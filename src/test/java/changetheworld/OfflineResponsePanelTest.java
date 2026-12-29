@@ -1,14 +1,48 @@
 package changetheworld;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
 
+import burp.api.montoya.MontoyaApi;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.zip.GZIPOutputStream;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import javax.swing.SwingUtilities;
 import org.junit.jupiter.api.Test;
 
 class OfflineResponsePanelTest {
+  @Test
+  void rapidSelectionDoesNotCrowdOutOtherWorkspaceActions() throws Exception {
+    Workspace work = new Workspace(mock(MontoyaApi.class, RETURNS_DEEP_STUBS));
+    var started = new CountDownLatch(1);
+    var release = new CountDownLatch(1);
+    var otherAction = new CountDownLatch(1);
+    work.background(() -> {
+      started.countDown();
+      try { release.await(); }
+      catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+    });
+    try {
+      assertTrue(started.await(3, TimeUnit.SECONDS));
+      SwingUtilities.invokeAndWait(() -> {
+        var panel = new OfflineResponsePanel(work, () -> {});
+        for (int i = 0; i < 32; i++) {
+          String id = Integer.toString(i);
+          panel.showRecording("Default", new Replay.Exchange(id, "GET", "https", "local.test",
+              443, "/" + id, "", 200, "text/plain", 10, id, 0, "test"));
+        }
+        work.background(otherAction::countDown);
+      });
+      release.countDown();
+      assertTrue(otherAction.await(3, TimeUnit.SECONDS));
+    } finally {
+      release.countDown();
+      work.close();
+    }
+  }
   @Test
   void inlinePreviewDecodesGzipAndSavesExactUtf8WithFreshLength() throws IOException {
     var raw = new ByteArrayOutputStream();
@@ -44,6 +78,12 @@ class OfflineResponsePanelTest {
     assertArrayEquals(head, OfflineResponsePanel.serialize(view.text(), "HEAD"));
     assertThrows(IllegalArgumentException.class,
         () -> OfflineResponsePanel.serialize(view.text() + "body", "HEAD"));
+
+    byte[] gzipHead = ("HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: 1234\r\n\r\n")
+        .getBytes(StandardCharsets.UTF_8);
+    var gzipView = OfflineResponsePanel.display(gzipHead, "HEAD");
+    assertTrue(gzipView.editable());
+    assertArrayEquals(gzipHead, OfflineResponsePanel.serialize(gzipView.text(), "HEAD"));
   }
 
   @Test

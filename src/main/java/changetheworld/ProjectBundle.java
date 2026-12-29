@@ -17,7 +17,16 @@ final class ProjectBundle {
   record Selection(Set<UUID> mocks, Map<String, Set<UUID>> routes, Set<String> workspaces,
       Set<String> collections, boolean localFiles) {}
   record SnapshotData(String name, boolean auto, List<Replay.Exchange> exchanges) {}
-  record CollectionData(List<Replay.Exchange> exchanges, List<SnapshotData> snapshots) {}
+  record CollectionData(List<Replay.Exchange> exchanges, List<SnapshotData> snapshots,
+      RecordingFilter recordingFilter) {
+    CollectionData(List<Replay.Exchange> exchanges, List<SnapshotData> snapshots) {
+      this(exchanges, snapshots, RecordingFilter.defaults());
+    }
+
+    CollectionData {
+      if (recordingFilter == null) recordingFilter = RecordingFilter.defaults();
+    }
+  }
   record Data(Configuration mock, Router.Config router, Profiles.Library workspaces,
       Replayer.Config replay, Map<String, CollectionData> collections, Map<String, byte[]> responses,
       Map<String, byte[]> files) {}
@@ -50,7 +59,8 @@ final class ProjectBundle {
       List<SnapshotData> snapshots = new ArrayList<>();
       for (Replay.Snapshot s : store.snapshots(name))
         snapshots.add(new SnapshotData(s.name(), s.auto(), store.snapshotExchanges(s.id())));
-      collections.put(name, new CollectionData(store.exchanges(name), snapshots));
+      collections.put(name, new CollectionData(store.exchanges(name), snapshots,
+          store.recordingFilter(name)));
     }
     Map<String, byte[]> files = new LinkedHashMap<>();
     if (selected.localFiles()) for (Rule r : rules)
@@ -137,7 +147,13 @@ final class ProjectBundle {
     if (group != null) {
       if (group.size() > 128) throw new IOException("Too many Offline collections");
       for (var e : group.entrySet()) {
-        CollectionData collection = JSON.fromJson(e.getValue(), CollectionData.class);
+        CollectionData collection;
+        try {
+          collection = JSON.fromJson(e.getValue(), CollectionData.class);
+          if (collection != null) collection.recordingFilter().compile();
+        } catch (RuntimeException | StackOverflowError invalid) {
+          throw new IOException("Invalid Offline collection settings", invalid);
+        }
         if (collection == null || collection.exchanges() == null || collection.snapshots() == null
             || collection.exchanges().size() > MAX_ENTRIES || collection.snapshots().size() > 1000)
           throw new IOException("Invalid Offline collection metadata");
@@ -243,6 +259,7 @@ final class ProjectBundle {
     // Validate all configuration before changing any active module.
     for (Rule r : mergedMock.rules()) r.compile();
     for (List<Route> list : mergedRouter.profiles().values()) for (Route r : list) r.matcher().compile();
+    for (CollectionData collection : data.collections().values()) collection.recordingFilter().compile();
     if (store != null) for (var entry : data.collections().entrySet()) {
       String name = collectionNames.get(entry.getKey());
       boolean exists = store.collections().contains(name);
@@ -256,6 +273,7 @@ final class ProjectBundle {
         store.remove(name, store.exchanges(name).stream().map(Replay.Exchange::id).toList());
       }
       for (Replay.Exchange e : entry.getValue().exchanges()) store.put(name, e, data.responses().get(e.responseHash()));
+      store.setRecordingFilter(name, entry.getValue().recordingFilter());
     }
     work.update(mergedMock);
     work.onEdt(() -> work.mockChanged(mergedMock));

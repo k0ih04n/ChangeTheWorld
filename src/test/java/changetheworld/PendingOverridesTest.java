@@ -32,4 +32,21 @@ class PendingOverridesTest {
         pending.put(
             1, CoreTest.rule(), new Rule.Request("https", "example.test", 443, "GET", "/")));
   }
+
+  @Test
+  void recordingOnlyEntriesCannotUseTheMockReserve() {
+    AtomicLong now = new AtomicLong();
+    var pending = new PendingOverrides(8, 100_000, 10, now::get);
+    var request = CoreTest.request("GET", "example.test", 443, "/");
+    assertFalse(pending.put(1, null, request, new byte[25_000]));
+    assertTrue(pending.put(1, null, request, new byte[0]));
+    assertTrue(pending.put(2, null, request, new byte[0]));
+    assertFalse(pending.put(3, null, request, new byte[0]));
+    for (int i = 3; i <= 8; i++) assertTrue(pending.put(i, CoreTest.rule(), request));
+    assertNotNull(pending.take(1));
+    assertTrue(pending.put(9, null, request, new byte[0]));
+    now.set(10);
+    assertTrue(pending.put(10, null, request, new byte[0]));
+    assertTrue(pending.put(11, null, request, new byte[0]));
+  }
 }

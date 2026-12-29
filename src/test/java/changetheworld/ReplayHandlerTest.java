@@ -100,6 +100,19 @@ class ReplayHandlerTest {
   }
 
   @Test
+  void hybridRequestRulesCanRejectBeforeCopyingTheBody() {
+    var host = new ProxyImport.Rule(ProxyImport.Field.HOST, "", MatchCondition.Operator.EQUALS,
+        "different.test", false);
+    var capture = new Replayer.Capture("c.sample",
+        new ProxyImport.Filter(List.of(host), false, false, false), true);
+    decide(new Replayer.Fetch(true, capture));
+    clearInvocations(request);
+    handler.handleHttpRequestToBeSent(request);
+    assertEquals(List.of("continue"), calls);
+    verify(request, never()).body();
+  }
+
+  @Test
   void responseTransformsDoNotOverlayAnOfflineRecording() {
     var tweak = new ResponseTransform("Header", true, List.of(),
         List.of(new ResponseTransform.Action(ResponseTransform.Field.HEADER, "X-Scenario",

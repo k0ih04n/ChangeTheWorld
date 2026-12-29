@@ -17,13 +17,19 @@ final class PendingOverrides {
       HttpRequest recordingInput,
       HttpRequest transformInput,
       long expires,
-      long weight) {}
+      long weight) {
+    boolean recordingOnly() {
+      return recordBody != null && rule == null && (route == null || !route.route().rewriteResponse());
+    }
+  }
 
   private final LinkedHashMap<Integer, Decision> entries = new LinkedHashMap<>();
   private final int capacity;
   private final long budget, ttl;
   private final LongSupplier clock;
   private long used;
+  private long recordingBytes;
+  private int recordingEntries;
 
   PendingOverrides() {
     this(
@@ -46,7 +52,7 @@ final class PendingOverrides {
     while (iterator.hasNext()) {
       var value = iterator.next();
       if (now - value.expires >= 0) {
-        used -= value.weight;
+        release(value);
         iterator.remove();
       }
     }
@@ -91,21 +97,39 @@ final class PendingOverrides {
             + (transformInput == null ? 0 : (long) transformInput.bodyOffset() + transformInput.body().length());
     if (entries.containsKey(id) || entries.size() >= capacity || used + weight > budget)
       return false;
-    entries.put(id, new Decision(rule, request, mockRequest, route, recordBody, capture,
-        recordingInput, transformInput, clock.getAsLong() + ttl, weight));
+    Decision next = new Decision(rule, request, mockRequest, route, recordBody, capture,
+        recordingInput, transformInput, clock.getAsLong() + ttl, weight);
+    if (next.recordingOnly()
+        && (recordingEntries >= Math.max(1, capacity / 4) || recordingBytes + weight > budget / 4))
+      return false;
+    entries.put(id, next);
     used += weight;
+    if (next.recordingOnly()) {
+      recordingEntries++;
+      recordingBytes += weight;
+    }
     return true;
   }
 
   synchronized Decision take(int id) {
     expire();
     var value = entries.remove(id);
-    if (value != null) used -= value.weight;
+    if (value != null) release(value);
     return value;
   }
 
   synchronized void clear() {
     entries.clear();
     used = 0;
+    recordingEntries = 0;
+    recordingBytes = 0;
+  }
+
+  private void release(Decision value) {
+    used -= value.weight;
+    if (value.recordingOnly()) {
+      recordingEntries--;
+      recordingBytes -= value.weight;
+    }
   }
 }

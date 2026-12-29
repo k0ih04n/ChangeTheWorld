@@ -185,6 +185,40 @@ final class ProxyImport {
       return matches(new Input(request, response));
     }
 
+    FilterCheck recordingMatch(HttpRequest request, HttpResponse response) {
+      Input input = new Input(request, response);
+      input.regexDeadline = System.nanoTime() + REGEX_BUDGET_NANOS;
+      boolean matched = matches(input);
+      return new FilterCheck(matched, input.regexTimedOut);
+    }
+
+    FilterCheck couldRecord(changetheworld.Rule.Request request) {
+      if (rules.isEmpty()) return new FilterCheck(true, false);
+      long deadline = System.nanoTime() + REGEX_BUDGET_NANOS;
+      boolean pendingResponse = false;
+      boolean timedOut = false;
+      for (Compiled rule : rules) {
+        String value = switch (rule.rule().field()) {
+          case HOST -> request.host();
+          case PATH -> request.path();
+          case METHOD -> request.method();
+          default -> null;
+        };
+        if (value == null) {
+          pendingResponse = true;
+          continue;
+        }
+        boolean matched = false;
+        try {
+          matched = rule.matches(List.of(value), deadline);
+        } catch (TimedCharSequence.Timeout | StackOverflowError timeout) {
+          timedOut = true;
+        }
+        if (matched == any) return new FilterCheck(any, timedOut);
+      }
+      return new FilterCheck(!any || pendingResponse, timedOut);
+    }
+
     private boolean matches(Input input) {
       if (assets && !staticAsset(input.response.headerValue("Content-Type"), html)) return false;
       if (rules.isEmpty()) return true;
@@ -193,13 +227,16 @@ final class ProxyImport {
     }
   }
 
+  record FilterCheck(boolean matched, boolean timedOut) {}
+
   private static final Set<String> ASSET_TYPES = Set.of("text/css", "text/javascript",
       "application/javascript", "application/x-javascript", "application/ecmascript", "text/ecmascript",
-      "application/font-woff", "application/font-sfnt", "application/vnd.ms-fontobject");
+      "application/vnd.ms-fontobject", "application/wasm");
 
   static boolean staticAsset(String contentType, boolean html) {
     String mime = Objects.requireNonNullElse(contentType, "").split(";", 2)[0].trim().toLowerCase(Locale.ROOT);
     return ASSET_TYPES.contains(mime) || mime.startsWith("image/") || mime.startsWith("font/")
+        || mime.startsWith("application/font-") || mime.startsWith("application/x-font-")
         || (html && (mime.equals("text/html") || mime.equals("application/xhtml+xml")));
   }
 
@@ -207,19 +244,10 @@ final class ProxyImport {
     boolean matches(Input input) {
       try {
         List<String> values = input.values(rule.field(), rule.name());
-        boolean hit = switch (rule.operator()) {
-          case EXISTS -> rule.field() == Field.REQUEST_BODY || rule.field() == Field.RESPONSE_BODY
-              ? values.stream().anyMatch(value -> !value.isEmpty()) : !values.isEmpty();
-          case EQUALS -> values.stream().anyMatch(rule.value()::equals);
-          case CONTAINS -> values.stream().anyMatch(value -> value.contains(rule.value()));
-          case REGEX -> {
-            // Reading/decoding the values is finished before the matching budget starts.
-            long deadline = System.nanoTime() + REGEX_BUDGET_NANOS;
-            yield values.stream().anyMatch(value ->
-                pattern.matcher(new TimedCharSequence(value, deadline)).find());
-          }
-        };
-        return rule.negate() ? !hit : hit;
+        // Import charges time after reading potentially expensive bodies. Live filters share one deadline.
+        long deadline = input.regexDeadline != 0 ? input.regexDeadline
+            : System.nanoTime() + REGEX_BUDGET_NANOS;
+        return matches(values, deadline);
       } catch (TimedCharSequence.Timeout | StackOverflowError timeout) {
         input.regexTimedOut = true;
         return false; // A timeout must not become a match through NOT.
@@ -227,6 +255,18 @@ final class ProxyImport {
         // Missing native data and unsupported encodings never pass via NOT.
         return false;
       }
+    }
+
+    private boolean matches(List<String> values, long deadline) {
+      boolean hit = switch (rule.operator()) {
+        case EXISTS -> rule.field() == Field.REQUEST_BODY || rule.field() == Field.RESPONSE_BODY
+            ? values.stream().anyMatch(value -> !value.isEmpty()) : !values.isEmpty();
+        case EQUALS -> values.stream().anyMatch(rule.value()::equals);
+        case CONTAINS -> values.stream().anyMatch(value -> value.contains(rule.value()));
+        case REGEX -> values.stream().anyMatch(value ->
+            pattern.matcher(new TimedCharSequence(value, deadline)).find());
+      };
+      return rule.negate() != hit;
     }
   }
 
@@ -305,6 +345,7 @@ final class ProxyImport {
     final HttpResponse response;
     final MatchInput requestInput;
     boolean regexTimedOut;
+    long regexDeadline;
     private String responseBody;
 
     Input(HttpRequest request, HttpResponse response) {

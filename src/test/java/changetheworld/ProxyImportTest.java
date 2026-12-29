@@ -111,6 +111,21 @@ class ProxyImportTest {
   }
 
   @Test
+  void recordingPreflightEvaluatesOnlyRequestRulesAndPreservesOrAlternatives() {
+    var host = rule(ProxyImport.Field.HOST, "", MatchCondition.Operator.EQUALS, "assets.test", false);
+    var method = rule(ProxyImport.Field.METHOD, "", MatchCondition.Operator.EQUALS, "POST", false);
+    var status = rule(ProxyImport.Field.RESPONSE_STATUS, "", MatchCondition.Operator.EQUALS, "200", false);
+    var request = CoreTest.request("GET", "api.test", 443, "/data");
+    assertFalse(new ProxyImport.Filter(List.of(host, status), false, false, false).couldRecord(request).matched());
+    assertFalse(new ProxyImport.Filter(List.of(host, method), true, false, false).couldRecord(request).matched());
+    assertTrue(new ProxyImport.Filter(List.of(host, status), true, false, false).couldRecord(request).matched());
+    assertTrue(new ProxyImport.Filter(List.of(), false, true, false).couldRecord(request).matched());
+    assertTrue(ProxyImport.staticAsset("application/font-woff2", false));
+    assertTrue(ProxyImport.staticAsset("application/x-font-ttf", false));
+    assertTrue(ProxyImport.staticAsset("application/wasm", false));
+  }
+
+  @Test
   void supportsEarliestPreferredSuccessfulAndManualSelection() {
     var good = item(1, 100, "/data", 200, "ok");
     var empty = item(2, 200, "/data", 204, "");

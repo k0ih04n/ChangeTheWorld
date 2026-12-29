@@ -36,6 +36,10 @@ public final class Content {
   }
 
   public static Response parseRaw(String text) {
+    return parseRaw(text, false);
+  }
+
+  static Response parseRaw(String text, boolean headRequest) {
     if (text == null || text.getBytes(StandardCharsets.UTF_8).length > MAX_BODY)
       throw new IllegalArgumentException("Raw response exceeds 16 MiB");
     int crlf = text.indexOf("\r\n\r\n"), lf = text.indexOf("\n\n");
@@ -51,9 +55,11 @@ public final class Content {
     String[] status = lines[0].split(" ", 3);
     int code = Integer.parseInt(status[1]);
     List<Header> headers =
-        parseHeaders(String.join("\n", Arrays.copyOfRange(lines, 1, lines.length)));
+        parseHeaders(String.join("\n", Arrays.copyOfRange(lines, 1, lines.length)), headRequest);
     // Normalize only the header section; preserve the body exactly, including its CRLFs.
     byte[] body = text.substring(boundary + width).getBytes(StandardCharsets.UTF_8);
+    if (headRequest && body.length != 0)
+      throw new IllegalArgumentException("A response to HEAD cannot contain a body.");
     if ((code < 200 || code == 204 || code == 205 || code == 304 || code == 206)
         && body.length != 0)
       throw new IllegalArgumentException(
@@ -73,6 +79,10 @@ public final class Content {
   }
 
   public static List<Header> parseHeaders(String text) {
+    return parseHeaders(text, false);
+  }
+
+  private static List<Header> parseHeaders(String text, boolean headRequest) {
     if (text == null || text.isBlank()) return List.of();
     if (text.length() > 65536) throw new IllegalArgumentException("Response headers exceed 64 KiB");
     List<Header> result = new ArrayList<>();
@@ -84,8 +94,9 @@ public final class Content {
       String name = line.substring(0, colon), value = line.substring(colon + 1);
       if (value.chars().anyMatch(c -> (c < 32 && c != 9) || c == 127))
         throw new IllegalArgumentException("Invalid HTTP header value");
-      if (Set.of("content-encoding", "transfer-encoding", "content-range")
-          .contains(name.toLowerCase(Locale.ROOT)))
+      String lower = name.toLowerCase(Locale.ROOT);
+      if (lower.equals("transfer-encoding") || lower.equals("content-range")
+          || (!headRequest && lower.equals("content-encoding")))
         throw new IllegalArgumentException(
             "Use an uncompressed full response without encoding or range headers");
       result.add(new Header(name, value.trim()));

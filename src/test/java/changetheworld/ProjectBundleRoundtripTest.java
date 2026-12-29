@@ -32,6 +32,8 @@ class ProjectBundleRoundtripTest {
       work.router.update(work.router.config().withRoutes("Default", List.of(route)));
       ReplayStore store = work.replayer.store();
       store.create("Saved");
+      var recordingFilter = new RecordingFilter(List.of(), false, true, true, true);
+      store.setRecordingFilter("Saved", recordingFilter);
       store.add("Saved", ReplayStoreTest.draft("/hello", "HTTP/1.1 200 OK\r\n\r\nhello"));
       store.snapshot("Saved", "before", false);
       Path zip = dir.resolve("backup.ctw-project.zip");
@@ -41,6 +43,7 @@ class ProjectBundleRoundtripTest {
       assertEquals(List.of(selected.id()), data.mock().rules().stream().map(Rule::id).toList());
       assertEquals(List.of(route.id()), data.router().routes().stream().map(Route::id).toList());
       assertEquals(1, data.collections().get("Saved").snapshots().size());
+      assertEquals(recordingFilter, data.collections().get("Saved").recordingFilter());
       assertEquals("HTTP/1.1 200 OK\r\n\r\nhello", new String(data.responses().values().iterator().next(),
           StandardCharsets.ISO_8859_1));
       assertTrue(Files.size(zip) > 0);
@@ -52,6 +55,7 @@ class ProjectBundleRoundtripTest {
       assertEquals(1, store.count("Saved"));
       assertEquals(1, store.count("Saved (2)"));
       assertEquals(1, store.snapshots("Saved (2)").size());
+      assertEquals(recordingFilter, store.recordingFilter("Saved (2)"));
       store.add("Saved", ReplayStoreTest.draft("/new", "HTTP/1.1 201 Created\r\n\r\nnew"));
       ProjectBundle.apply(work, data, new ProjectBundle.Overrides(false, false, false, true),
           null, () -> {});

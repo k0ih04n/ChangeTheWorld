@@ -140,20 +140,25 @@ public final class OverrideHttpHandler implements HttpHandler, AutoCloseable {
     if (replay instanceof Replayer.Blocked) return offline(original, request, "CTW offline miss");
     byte[] recordBody = null;
     Replayer.Capture capture = replay instanceof Replayer.Fetch fetch ? fetch.capture() : null;
-    if (replay instanceof Replayer.Fetch fetch && fetch.record())
+    if (replay instanceof Replayer.Fetch fetch && fetch.record()
+        && (capture == null || recordingMatch(capture.filter().couldRecord(request))))
       try {
         // check the size before copying: a request body over 32 MiB is not recorded
         if (original.body().length() <= ReplayStore.MAX_RESPONSE) recordBody = original.body().getBytes();
       } catch (Exception e) {
         diagnostics.message("Request body unavailable; response not recorded", true);
       }
-    boolean needsResponse = rule != null || recordBody != null
-        || (route != null && route.route().rewriteResponse());
+    boolean needsOverride = rule != null || (route != null && route.route().rewriteResponse());
     HttpRequest transformInput = rule != null && !rule.mockFullResponse() ? result : null;
     HttpRequest recordingInput = recordBody != null && capture != null && capture.filter().restricted()
         ? original : null;
-    if (needsResponse && !pending.put(original.messageId(), rule, request, mockRequest, route,
-        recordBody, transformInput, capture, recordingInput)) {
+    int messageId = original.messageId();
+    boolean pendingStored = !needsOverride && recordBody == null
+        || pending.put(messageId, rule, request, mockRequest, route, recordBody, transformInput,
+            capture, recordingInput);
+    if (!pendingStored && needsOverride && recordBody != null)
+      pendingStored = pending.put(messageId, rule, request, mockRequest, route, null, transformInput);
+    if (!pendingStored) {
       if (rule != null)
         diagnostics.record(
             rule, mockRequest, false, "Pending response capacity reached; upstream override skipped");
@@ -230,6 +235,20 @@ public final class OverrideHttpHandler implements HttpHandler, AutoCloseable {
     }
   }
 
+  private final java.util.concurrent.atomic.AtomicLong nextRecordingTimeoutLog =
+      new java.util.concurrent.atomic.AtomicLong();
+
+  private boolean recordingMatch(ProxyImport.FilterCheck check) {
+    if (check.timedOut()) {
+      long now = System.nanoTime();
+      long next = nextRecordingTimeoutLog.get();
+      if ((next == 0 || now - next >= 0) && nextRecordingTimeoutLog.compareAndSet(next,
+          now + java.util.concurrent.TimeUnit.SECONDS.toNanos(10)))
+        diagnostics.message("Offline recording filter regex timed out.", true);
+    }
+    return check.matched();
+  }
+
   private RequestToBeSentAction immediate(
       HttpRequest input, Rule rule, Rule.Request request, Annotations notes) {
     boolean acquired = processing.tryAcquire();
@@ -293,7 +312,8 @@ public final class OverrideHttpHandler implements HttpHandler, AutoCloseable {
         if (capture == null) {
           replayer.record(decision.request(), decision.recordBody(), original.toByteArray().getBytes(),
               diagnostics);
-        } else if (!capture.filter().restricted() || capture.filter().matches(decision.recordingInput(), original)) {
+        } else if (!capture.filter().restricted() || recordingMatch(
+            capture.filter().recordingMatch(decision.recordingInput(), original))) {
           replayer.record(decision.request(), decision.recordBody(), original.toByteArray().getBytes(),
               diagnostics, capture);
         }
