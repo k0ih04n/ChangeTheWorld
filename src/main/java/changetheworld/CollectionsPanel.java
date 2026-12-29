@@ -36,9 +36,12 @@ final class CollectionsPanel extends JPanel {
   final JButton goOffline = StyledButton.success("Go offline");
   final JButton backOnline = StyledButton.neutral("Back online");
   private final JCheckBox proxy = new JCheckBox("Proxy"), repeater = new JCheckBox("Repeater");
-  private final JCheckBox record = new JCheckBox("Record misses (Hybrid)");
+  final JCheckBox record = new JCheckBox("Record misses");
   private final JTextField ignored = new JTextField(24), filter = new JTextField(28);
   private final ExchangeModel model = new ExchangeModel();
+  private final OfflineResponsePanel responseView;
+  private String shownCollection;
+  private boolean restoringSelection;
   final JTable table = new JTable(model) {
     @Override
     public String getToolTipText(java.awt.event.MouseEvent event) {
@@ -69,7 +72,7 @@ final class CollectionsPanel extends JPanel {
     setBorder(BorderFactory.createEmptyBorder(8, 10, 8, 10));
 
     // Collection management and replay controls occupy separate wrapping rows.
-    JPanel segment = new JPanel(new GridLayout(1, 0, 0, 0));
+    JPanel segment = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
     ButtonGroup group = new ButtonGroup();
     Replay.Mode[] values = Replay.Mode.values();
     for (int i = 0; i < values.length; i++) {
@@ -86,14 +89,17 @@ final class CollectionsPanel extends JPanel {
       });
       group.add(b);
       segment.add(b);
+      if (m == Replay.Mode.HYBRID) segment.add(record);
       modes.put(m, b);
     }
+    record.setToolTipText("Save qualifying Hybrid misses for the active collection.");
+    record.addActionListener(e -> save());
     collection.setToolTipText("Switch, create, snapshot, compare, export or delete collections");
     collection.addActionListener(e -> collectionMenu().show(collection, 0, collection.getHeight()));
     JButton imports = StyledButton.primary("Import ▾");
     imports.addActionListener(e -> importMenu().show(imports, 0, imports.getHeight()));
     JButton options = StyledButton.neutral("Replay options…");
-    options.setToolTipText("Tools, record misses, ignored query params");
+    options.setToolTipText("Tools, Hybrid recording filters and ignored query params");
     options.addActionListener(e -> showOptions());
     goOffline.setToolTipText("Strict mode and pin the collection's hosts to " + PIN_IP
         + " in Burp hostname overrides");
@@ -158,7 +164,16 @@ final class CollectionsPanel extends JPanel {
         .item("Export selected…", this::exportBundle).group(MenuGroup.CLIPBOARD)
         .remove("Delete", this::deleteSelected)
         .install();
-    add(EmptyHint.wrap(table, EMPTY_HINT), BorderLayout.CENTER);
+    responseView = new OfflineResponsePanel(work, this::responseEditStateChanged);
+    table.getSelectionModel().addListSelectionListener(event -> {
+      if (!event.getValueIsAdjusting() && !restoringSelection) showSelectedResponse();
+    });
+    var exchanges = EmptyHint.wrap(table, EMPTY_HINT);
+    exchanges.setMinimumSize(new Dimension(0, 80));
+    JSplitPane center = new JSplitPane(JSplitPane.VERTICAL_SPLIT, exchanges, responseView);
+    center.setResizeWeight(0.55);
+    center.setContinuousLayout(true);
+    add(center, BorderLayout.CENTER);
 
     // Collapsible Missing strip + footer.
     JList<String> missingList = UiTheme.noHtml(new JList<>(missing));
@@ -308,20 +323,76 @@ final class CollectionsPanel extends JPanel {
     form.add(new JLabel("Tools"), c);
     form.add(tools, c);
     c.gridy = 1;
-    c.gridx = 1;
-    form.add(record, c);
-    c.gridy = 2;
     c.gridx = GridBagConstraints.RELATIVE;
     form.add(new JLabel("Ignored query params"), c);
     form.add(ignored, c);
-    c.gridy = 3;
+    c.gridy = 2;
     c.gridx = 1;
     JLabel ignoredHint = new JLabel("Comma-separated; ignored when matching recordings.");
     ignoredHint.setEnabled(false);
     form.add(ignoredHint, c);
+    c.gridy = 3;
+    JButton filters = StyledButton.neutral("Recording filters…");
+    filters.addActionListener(e -> showRecordingFilters());
+    form.add(filters, c);
     if (JOptionPane.showConfirmDialog(this, form, "Offline options", JOptionPane.OK_CANCEL_OPTION,
             JOptionPane.PLAIN_MESSAGE) == JOptionPane.OK_OPTION) save();
     else loadSettings(); // discard unsaved edits
+  }
+
+  private void showRecordingFilters() {
+    ReplayStore store = replayer.store();
+    if (store == null) {
+      fail("Recording filters require project storage.");
+      return;
+    }
+    String collection = collectionName;
+    work.background(() -> {
+      try {
+        RecordingFilter saved = store.recordingFilter(collection);
+        work.onEdt(() -> editRecordingFilters(store, collection, saved));
+      } catch (RuntimeException e) {
+        work.onEdt(() -> fail("Recording filters could not be read: " + e.getMessage()));
+      }
+    });
+  }
+
+  private void editRecordingFilters(ReplayStore store, String collection, RecordingFilter saved) {
+    JLabel status = UiTheme.noHtml(new JLabel(" "));
+    OfflineFilterEditor editor = new OfflineFilterEditor(saved.rules(), saved.matchAny(),
+        saved.staticAssets(), saved.includeHtml(), true, () -> status.setText(" "), status::setText);
+    JCheckBox newHosts = new JCheckBox("Record new hosts that match the filter", saved.allowNewOrigins());
+    newHosts.setToolTipText("Requires Record misses and at least one rule or Static assets only.");
+    JPanel content = new JPanel(new BorderLayout(0, 6));
+    content.add(UiTheme.noHtml(new JLabel("Hybrid · " + collection + " · applies when Record misses is on")),
+        BorderLayout.NORTH);
+    content.add(editor, BorderLayout.CENTER);
+    JPanel footer = new JPanel(new BorderLayout());
+    footer.add(newHosts, BorderLayout.NORTH);
+    footer.add(status, BorderLayout.SOUTH);
+    content.add(footer, BorderLayout.SOUTH);
+    while (JOptionPane.showConfirmDialog(this, content, "Recording filters",
+        JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE) == JOptionPane.OK_OPTION) {
+      final RecordingFilter updated;
+      try {
+        updated = new RecordingFilter(editor.rules(), editor.matchAny(), editor.staticAssets(),
+            editor.includeHtml(), newHosts.isSelected());
+        updated.compile();
+      } catch (IllegalArgumentException e) {
+        status.setText(e.getMessage());
+        continue;
+      }
+      work.background(() -> {
+        try {
+          store.setRecordingFilter(collection, updated);
+          replayer.reindex();
+          work.onEdt(() -> toast("Recording filters saved for " + collection));
+        } catch (RuntimeException e) {
+          work.onEdt(() -> fail("Recording filters not saved: " + e.getMessage()));
+        }
+      });
+      return;
+    }
   }
 
   private Replay.Mode selectedMode() {
@@ -347,6 +418,7 @@ final class CollectionsPanel extends JPanel {
   /** One state button: "Back online" (danger) in Strict mode, otherwise "Go offline" (success). */
   private void syncState() {
     boolean strict = selectedMode() == Replay.Mode.STRICT;
+    record.setEnabled(selectedMode() == Replay.Mode.HYBRID);
     goOffline.setVisible(!strict);
     backOnline.setVisible(strict);
     collection.setText(collectionName + " ▾");
@@ -392,8 +464,24 @@ final class CollectionsPanel extends JPanel {
     seen = version;
     ReplayStore store = replayer.store();
     // the replayer's index, not the store: an import or snapshot can hold the store lock for long
-    model.rows = new ArrayList<>(replayer.exchanges());
-    model.fireTableDataChanged();
+    Replayer.CollectionView view = replayer.collectionView();
+    Set<String> selected = new HashSet<>();
+    if (view.name().equals(shownCollection))
+      selectedExchanges().forEach(exchange -> selected.add(exchange.id()));
+    shownCollection = view.name();
+    restoringSelection = true;
+    try {
+      model.rows = new ArrayList<>(view.exchanges());
+      model.fireTableDataChanged();
+      for (int row = 0; !selected.isEmpty() && row < model.rows.size(); row++) {
+        if (!selected.contains(model.rows.get(row).id())) continue;
+        int visible = table.convertRowIndexToView(row);
+        if (visible >= 0) table.addRowSelectionInterval(visible, visible);
+      }
+    } finally {
+      restoringSelection = false;
+    }
+    showSelectedResponse();
     missing.clear();
     for (Replayer.Missing m : replayer.missing())
       missing.addElement(m.method() + " " + m.url() + (m.count() > 1 ? "  ×" + m.count() : ""));
@@ -404,6 +492,23 @@ final class CollectionsPanel extends JPanel {
       long used = store.usedBytes(), quota = Math.max(1, store.quota());
       usageBar.setValue((int) Math.min(1000, used * 1000 / quota));
       usageText.setText(String.format(Locale.ROOT, "%.1f / %d MiB", used / 1048576.0, quota / 1048576));
+    }
+  }
+
+  private void showSelectedResponse() {
+    int row = table.getSelectedRow();
+    responseView.showRecording(shownCollection, table.getSelectedRowCount() == 1 && row >= 0
+        ? model.rows.get(table.convertRowIndexToModel(row)) : null);
+  }
+
+  private void responseEditStateChanged() {
+    boolean editing = responseView.editing();
+    table.setEnabled(!editing);
+    filter.setEnabled(!editing);
+    collection.setEnabled(!editing);
+    if (!editing) {
+      poll();
+      showSelectedResponse();
     }
   }
 

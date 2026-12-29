@@ -82,13 +82,17 @@ public final class Replayer {
   public record Blocked(String url) implements Decision {}
 
   /** Hybrid miss on a recorded host: go upstream and record the response if enabled. */
-  public record Fetch(boolean record) implements Decision {}
+  public record Fetch(boolean record, Capture capture) implements Decision {
+    public Fetch(boolean record) { this(record, null); }
+  }
+
+  record Capture(String collectionId, ProxyImport.Filter filter, boolean allowNewOrigins) {}
 
   public record Missing(String method, String url, int count, long lastSeen) {}
 
   private record Snapshot(
       Config config, Map<String, List<Replay.Exchange>> index, Set<String> origins,
-      List<Replay.Exchange> exchanges) {}
+      List<Replay.Exchange> exchanges, Capture capture) {}
 
   private volatile ReplayStore store;
   private volatile Config strictStartup;
@@ -111,7 +115,7 @@ public final class Replayer {
     this.store = store;
     this.background = background;
     this.inScope = inScope;
-    snapshot.set(new Snapshot(Config.empty(), Map.of(), Set.of(), List.of()));
+    snapshot.set(new Snapshot(Config.empty(), Map.of(), Set.of(), List.of(), null));
   }
 
   public ReplayStore store() {
@@ -153,7 +157,15 @@ public final class Replayer {
     // Newest first so a lookup without a body match takes the latest recording.
     index.values().forEach(list -> list.sort(
         Comparator.comparingLong(Replay.Exchange::recordedAt).reversed()));
-    snapshot.set(new Snapshot(config, Map.copyOf(index), Set.copyOf(origins), List.copyOf(exchanges)));
+    Capture capture = null;
+    if (config.mode() == Replay.Mode.HYBRID && store != null) {
+      String collectionId = store.recordingId(config.collection());
+      if (collectionId != null) {
+        RecordingFilter filter = store.recordingFilter(config.collection());
+        capture = new Capture(collectionId, filter.compile(), filter.allowNewOrigins());
+      }
+    }
+    snapshot.set(new Snapshot(config, Map.copyOf(index), Set.copyOf(origins), List.copyOf(exchanges), capture));
     // A failed store load cannot turn a saved Strict mode into network passthrough.
     if (store != null || config.mode() != Replay.Mode.STRICT) strictStartup = null;
     version.incrementAndGet();
@@ -162,6 +174,13 @@ public final class Replayer {
   /** The active collection as of the last index build; lock-free, safe on the EDT. */
   public List<Replay.Exchange> exchanges() {
     return snapshot.get().exchanges();
+  }
+
+  record CollectionView(String name, List<Replay.Exchange> exchanges) {}
+
+  CollectionView collectionView() {
+    Snapshot current = snapshot.get();
+    return new CollectionView(current.config().collection(), current.exchanges());
   }
 
   /** Re-reads the active collection after imports, deletes or recordings. Call off the EDT. */
@@ -188,7 +207,11 @@ public final class Replayer {
         return null;
       }
     }
-    if (!known) return null;
+    if (!known) {
+      Capture capture = current.capture;
+      return config.mode() == Replay.Mode.HYBRID && config.recordMisses() && capture != null
+          && capture.allowNewOrigins() ? new Fetch(true, capture) : null;
+    }
     String method = request.method().toUpperCase(Locale.ROOT);
     String lookup = method.equals("HEAD") ? "GET" : method;
     List<Replay.Exchange> candidates =
@@ -225,7 +248,7 @@ public final class Replayer {
       version.incrementAndGet();
       return new Blocked(url);
     }
-    return new Fetch(config.recordMisses());
+    return new Fetch(config.recordMisses(), current.capture);
   }
 
   /** Queued recordings hold their bytes: past this backlog new ones are dropped and counted. */
@@ -236,7 +259,12 @@ public final class Replayer {
   /** Records an upstream response in the background; bounded by the store quota and backlog. */
   public void record(Rule.Request request, byte[] requestBody, byte[] rawResponse,
       Diagnostics diagnostics) {
-    Config config = config();
+    record(request, requestBody, rawResponse, diagnostics, null);
+  }
+
+  void record(Rule.Request request, byte[] requestBody, byte[] rawResponse,
+      Diagnostics diagnostics, Capture capture) {
+    String collection = config().collection();
     long size = (long) requestBody.length + rawResponse.length;
     if (queuedBytes.addAndGet(size) > MAX_QUEUED_BYTES) {
       queuedBytes.addAndGet(-size);
@@ -250,12 +278,18 @@ public final class Replayer {
             int lost = dropped.getAndSet(0);
             if (lost > 0)
               diagnostics.message(lost + " responses not recorded: recording backlog over 64 MiB", true);
-            // Record mode may start from an empty project.
-            store.createIfAbsent(config.collection());
-            store.add(config.collection(), new Replay.Draft(request.method(), request.protocol(),
+            Replay.Draft draft = new Replay.Draft(request.method(), request.protocol(),
                 request.host(), request.port(), request.path(), requestBody, rawResponse,
-                "record"));
-            if (config().collection().equals(config.collection())) reindex();
+                "record");
+            if (capture == null) {
+              // Record mode may start from an empty project.
+              store.createIfAbsent(collection);
+              store.add(collection, draft);
+              if (config().collection().equals(collection)) reindex();
+            } else if (store.addRecording(capture.collectionId(), draft)
+                && capture.collectionId().equals(store.recordingId(config().collection()))) {
+              reindex();
+            }
           } catch (Replay.QuotaExceeded e) {
             diagnostics.message("Offline storage full; response not recorded: " + e.getMessage(), true);
           } catch (RuntimeException e) {

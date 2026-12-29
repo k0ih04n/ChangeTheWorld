@@ -56,7 +56,10 @@ final class ProxyImport {
   }
 
   record Options(List<Rule> rules, boolean matchAny, Policy policy, boolean keepExisting,
-      boolean inScopeOnly) {
+      boolean inScopeOnly, boolean staticAssets, boolean includeHtml) {
+    Options(List<Rule> rules, boolean matchAny, Policy policy, boolean keepExisting, boolean inScopeOnly) {
+      this(rules, matchAny, policy, keepExisting, inScopeOnly, false, false);
+    }
     Options {
       rules = List.copyOf(Objects.requireNonNull(rules, "Import rules"));
       Objects.requireNonNull(policy, "Duplicate policy");
@@ -164,6 +167,42 @@ final class ProxyImport {
     return new ImportResult(added, kept, skipped, null);
   }
 
+  static final class Filter {
+    private final List<Compiled> rules;
+    private final boolean any, assets, html;
+
+    Filter(List<Rule> rules, boolean any, boolean assets, boolean html) {
+      this.rules = rules.stream().map(rule -> new Compiled(rule,
+          rule.operator() == MatchCondition.Operator.REGEX ? Pattern.compile(rule.value()) : null)).toList();
+      this.any = any;
+      this.assets = assets;
+      this.html = html;
+    }
+
+    boolean restricted() { return assets || !rules.isEmpty(); }
+
+    boolean matches(HttpRequest request, HttpResponse response) {
+      return matches(new Input(request, response));
+    }
+
+    private boolean matches(Input input) {
+      if (assets && !staticAsset(input.response.headerValue("Content-Type"), html)) return false;
+      if (rules.isEmpty()) return true;
+      return any ? rules.stream().anyMatch(r -> r.matches(input))
+          : rules.stream().allMatch(r -> r.matches(input));
+    }
+  }
+
+  private static final Set<String> ASSET_TYPES = Set.of("text/css", "text/javascript",
+      "application/javascript", "application/x-javascript", "application/ecmascript", "text/ecmascript",
+      "application/font-woff", "application/font-sfnt", "application/vnd.ms-fontobject");
+
+  static boolean staticAsset(String contentType, boolean html) {
+    String mime = Objects.requireNonNullElse(contentType, "").split(";", 2)[0].trim().toLowerCase(Locale.ROOT);
+    return ASSET_TYPES.contains(mime) || mime.startsWith("image/") || mime.startsWith("font/")
+        || (html && (mime.equals("text/html") || mime.equals("application/xhtml+xml")));
+  }
+
   private record Compiled(Rule rule, Pattern pattern) {
     boolean matches(Input input) {
       try {
@@ -198,8 +237,7 @@ final class ProxyImport {
 
   static Preview collect(MontoyaApi api, Options options, List<Replay.Exchange> existing,
       BooleanSupplier cancelled, Consumer<ScanProgress> progress) {
-    List<Compiled> rules = options.rules().stream().map(rule -> new Compiled(rule,
-        rule.operator() == MatchCondition.Operator.REGEX ? Pattern.compile(rule.value()) : null)).toList();
+    Filter filter = new Filter(options.rules(), options.matchAny(), options.staticAssets(), options.includeHtml());
     List<Candidate> matched = new ArrayList<>();
     int[] counts = new int[4]; // scanned, filtered, unusable, items with regex timeouts
     boolean[] capped = {false};
@@ -220,9 +258,7 @@ final class ProxyImport {
         }
         Input input = new Input(request, response);
         boolean accepted = (!options.inScopeOnly() || api.scope().isInScope(request.url()))
-            && (rules.isEmpty() || (options.matchAny()
-                ? rules.stream().anyMatch(rule -> rule.matches(input))
-                : rules.stream().allMatch(rule -> rule.matches(input))));
+            && filter.matches(input);
         if (input.regexTimedOut) counts[3]++;
         if (!accepted) {
           if (!input.regexTimedOut) counts[1]++;

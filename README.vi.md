@@ -81,10 +81,12 @@ Nếu Router gửi `api.example.test/v1/users` sang `uat.example.test/v2/users`,
 - **Router**: chuyển request khớp sang host, scheme hoặc port khác, đi qua chính HTTP stack của Burp. Header `Host` mặc định đổi theo đích. Mỗi route có nhiều rule **Request Match & Replace** chạy theo thứ tự; mỗi rule hỗ trợ nhiều điều kiện trên path, method, host, protocol, port, header, query param hoặc body và tối đa 32 Replace chạy lần lượt. Điều kiện của mỗi rule được kiểm tra một lần; Replace sau nhận request đã được Replace trước sửa. Tab **Test** dùng editor HTTP gốc của Burp: Original sửa được, Modified chỉ đọc và cho xem trước request cùng đích gửi; Response chỉ đọc ở cột rộng bằng Request. Bấm **Run** để gửi request thật và xem response. Tùy chọn Rewrite redirects and cookies giúp ánh xạ Location, Content-Location và cookie từ target về host client. Mặc định chỉ áp cho Proxy; có thể tick thêm Repeater, Intruder, Scanner. Nếu biến đổi request lỗi, request bị dừng và ghi diagnostics.
 - **Offline**: lưu response vào collection ngay trong project, lấy từ Proxy history, file HAR hoặc menu chuột phải. Các chế độ:
   - Strict: không bao giờ ra mạng; request chưa ghi nhận 504 và vào danh sách Missing.
-  - Hybrid: request chưa ghi thì đi lên server và được ghi lại.
+  - Hybrid: request chưa ghi thì đi lên server. Bật **Record misses** cạnh **Hybrid** để ghi response đủ điều kiện. Tắt tùy chọn này nếu muốn gọi server khi thiếu bản ghi mà không lưu thêm. Vào **Replay options → Recording filters** để lọc theo host, path, method, status hoặc Content-Type. Bật **Record new hosts that match the filter** nếu muốn ghi từ origin mới.
   - Record: luôn lên server và cập nhật bản ghi.
 
   Ngoài ra có snapshot và khôi phục, so sánh hai bản bằng Comparer, sửa bằng IDE (mỗi lần lưu là áp ngay), export/import `.ctw.zip`. "Go offline" ghim các host đã ghi trong hostname overrides.
+
+  Chọn một dòng trong collection để xem response bên dưới bảng. **Find** tìm trong response, còn **Edit → Save** tạo snapshot trước khi cập nhật bản ghi. **Cancel** bỏ bản nháp. Khung này sửa được body văn bản UTF-8 tối đa 1 MiB, gồm gzip/deflate đọc được. Nếu không đọc hoặc không sửa được body, khung vẫn hiển thị headers.
 - **Workspace**: thanh trên cùng và menu ChangeTheWorld của Burp chuyển cả Mock, Route và Offline bằng một lần chọn. Tab **Settings** cạnh Offline có Export/Import project dạng `.ctw-project.zip`, cho chọn từng Mock rule và Route; Import mặc định thêm, có Override riêng theo nhóm. Gói project gồm cả bản ghi và snapshot Offline, cùng file cục bộ nếu chọn.
 - Proxy history có ghi chú `CTW mock …`, `CTW route …`, `CTW replay …`.
 
@@ -100,6 +102,7 @@ Mở **Offline → Import → From Proxy history…** để lọc trước khi �
 - **Keep existing recordings** mặc định bật để bảo vệ dữ liệu đã có, được kiểm tra lại khi ghi. Bỏ tick để thay thế; snapshot tự động giúp khôi phục. Tên collection đích được giữ cố định khi mở cửa sổ và được tạo nếu chưa có, kể cả project mới. Bộ lọc hợp lệ được nhớ riêng trong project.
 - Ví dụ: **Request host Contains `api.test`**, **Response status Equals `200`**, **Response body NOT Contains `expired`** sẽ loại response lỗi trước khi chọn bản trùng. Request có body khác nhau vẫn được lưu riêng.
 - Dữ liệu lấy từ response được lưu trong Proxy History, có thể gồm response do CTW Mock/Replay tạo, lỗi Strict 504 hoặc response đã chỉnh sửa. Dùng rules để chọn dữ liệu cần nhập; có thể giới hạn theo **Target scope**. Preview tối đa 20.000 bản khớp. Body được xét trong 64 KiB đầu theo UTF-8; response hỗ trợ giải nén gzip/deflate. Encoding không hỗ trợ hoặc dữ liệu không đọc được sẽ không khớp, kể cả điều kiện NOT.
+- Chọn **Add preset → Static assets** để giữ CSS, JavaScript, ảnh và font theo Content-Type. Bật **Include HTML pages** để lấy thêm HTML/XHTML. Preset thu hẹp kết quả của các rule hiện có, kể cả khi dùng OR.
 - Thời hạn 50 ms của mỗi regex bắt đầu sau khi đã đọc/giải mã dữ liệu. Timeout được đếm riêng trên dialog, không gộp vào bản bị lọc bình thường; NOT không biến timeout thành kết quả khớp. Với OR, một điều kiện khác khớp vẫn có thể chọn response đó.
 - Các bản đã chọn được ghi theo capture time/ID tăng dần để replay ưu tiên capture mới nhất khi bỏ qua cache-buster, đổi thứ tự query hoặc không có body POST khớp. Sửa rules/options cần Apply rules lại trước khi import; đóng cửa sổ sẽ yêu cầu dừng tác vụ đang chạy.
 

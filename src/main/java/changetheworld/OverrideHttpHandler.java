@@ -139,6 +139,7 @@ public final class OverrideHttpHandler implements HttpHandler, AutoCloseable {
           request, mockRequest);
     if (replay instanceof Replayer.Blocked) return offline(original, request, "CTW offline miss");
     byte[] recordBody = null;
+    Replayer.Capture capture = replay instanceof Replayer.Fetch fetch ? fetch.capture() : null;
     if (replay instanceof Replayer.Fetch fetch && fetch.record())
       try {
         // check the size before copying: a request body over 32 MiB is not recorded
@@ -149,8 +150,10 @@ public final class OverrideHttpHandler implements HttpHandler, AutoCloseable {
     boolean needsResponse = rule != null || recordBody != null
         || (route != null && route.route().rewriteResponse());
     HttpRequest transformInput = rule != null && !rule.mockFullResponse() ? result : null;
+    HttpRequest recordingInput = recordBody != null && capture != null && capture.filter().restricted()
+        ? original : null;
     if (needsResponse && !pending.put(original.messageId(), rule, request, mockRequest, route,
-        recordBody, transformInput)) {
+        recordBody, transformInput, capture, recordingInput)) {
       if (rule != null)
         diagnostics.record(
             rule, mockRequest, false, "Pending response capacity reached; upstream override skipped");
@@ -286,9 +289,14 @@ public final class OverrideHttpHandler implements HttpHandler, AutoCloseable {
     if (decision.recordBody() != null && replayer != null && recordable(original.statusCode())
         && original.body().length() <= ReplayStore.MAX_RESPONSE)
       try {
-        replayer.record(
-            decision.request(), decision.recordBody(), original.toByteArray().getBytes(),
-            diagnostics);
+        Replayer.Capture capture = decision.capture();
+        if (capture == null) {
+          replayer.record(decision.request(), decision.recordBody(), original.toByteArray().getBytes(),
+              diagnostics);
+        } else if (!capture.filter().restricted() || capture.filter().matches(decision.recordingInput(), original)) {
+          replayer.record(decision.request(), decision.recordBody(), original.toByteArray().getBytes(),
+              diagnostics, capture);
+        }
       } catch (Exception e) {
         diagnostics.message("Recording failed (" + e.getClass().getSimpleName() + ")", true);
       }

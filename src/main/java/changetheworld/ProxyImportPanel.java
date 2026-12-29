@@ -33,12 +33,11 @@ final class ProxyImportPanel extends JPanel implements AutoCloseable {
   private volatile boolean closed;
   private boolean loading = true;
   private boolean previewValid;
-  private final RulesModel rules = new RulesModel();
-  final JTable rulesTable = new JTable(rules);
+  private final OfflineFilterEditor filters;
+  final JTable rulesTable;
   private final PreviewModel results = new PreviewModel();
   final JTable previewTable = new JTable(results);
   final JComboBox<ProxyImport.Policy> policy = new JComboBox<>(ProxyImport.Policy.values());
-  private final JComboBox<String> combination = new JComboBox<>(new String[] {"All rules (AND)", "Any rule (OR)"});
   private final JCheckBox keep = new JCheckBox("Keep existing recordings"),
       scope = new JCheckBox("In Target scope only");
   final JButton applyButton = new JButton("Apply rules"), importButton = new JButton("Start importing"),
@@ -57,82 +56,17 @@ final class ProxyImportPanel extends JPanel implements AutoCloseable {
     this.imported = imported;
     this.dismiss = dismiss;
     setBorder(BorderFactory.createEmptyBorder(10, 12, 10, 12));
+    filters = new OfflineFilterEditor(options.rules(), options.matchAny(), options.staticAssets(),
+        options.includeHtml(), false, this::invalidatePreview, this::setStatus);
+    rulesTable = filters.table();
     rulesTable.setName("offline.importRules");
-    rulesTable.putClientProperty("terminateEditOnFocusLost", Boolean.TRUE);
-    rulesTable.getColumnModel().getColumn(0).setMaxWidth(45);
-    rulesTable.getColumnModel().getColumn(1).setPreferredWidth(170);
-    rulesTable.getColumnModel().getColumn(4).setPreferredWidth(300);
-    rulesTable.getColumnModel().getColumn(1).setCellEditor(
-        new DefaultCellEditor(new JComboBox<>(ProxyImport.Field.values())));
-    rulesTable.getColumnModel().getColumn(3).setCellEditor(
-        new DefaultCellEditor(new JComboBox<>(MatchCondition.Operator.values())));
-    plainTable(rulesTable);
-    rulesTable.setDefaultRenderer(Object.class, new DefaultTableCellRenderer() {
-      { UiTheme.noHtml(this); }
-      @Override public Component getTableCellRendererComponent(JTable table, Object value,
-          boolean selected, boolean focus, int row, int column) {
-        Object label = value instanceof MatchCondition.Operator op
-            ? switch (op) { case EXISTS -> "Exists"; case EQUALS -> "Equals";
-              case CONTAINS -> "Contains"; case REGEX -> "Regex"; } : value;
-        Component cell = super.getTableCellRendererComponent(table, label, selected, focus, row, column);
-        cell.setEnabled(table.isCellEditable(row, column));
-        return cell;
-      }
-    });
-    JButton add = new JButton("Add rule"), remove = new JButton("Remove rule");
-    add.addActionListener(e -> {
-      finishRuleEditing();
-      if (rules.rows.size() >= 32) { setStatus("At most 32 import rules."); return; }
-      rules.rows.add(new RuleRow(new ProxyImport.Rule(ProxyImport.Field.RESPONSE_STATUS, "",
-          MatchCondition.Operator.EQUALS, "200", false)));
-      rules.fireTableDataChanged();
-      rulesTable.setRowSelectionInterval(rules.rows.size() - 1, rules.rows.size() - 1);
-      invalidatePreview();
-    });
-    remove.addActionListener(e -> {
-      int selected = rulesTable.getSelectedRow();
-      if (selected < 0) return;
-      int row = rulesTable.convertRowIndexToModel(selected);
-      if (rulesTable.isEditing()) rulesTable.getCellEditor().cancelCellEditing();
-      rules.rows.remove(row);
-      rules.fireTableDataChanged();
-      invalidatePreview();
-    });
-    JComboBox<String> presets = new JComboBox<>(new String[] {
-        "Add preset…", "Successful responses (2xx)", "JSON responses", "Non-empty response body"});
-    presets.addActionListener(e -> {
-      int selected = presets.getSelectedIndex();
-      if (selected == 0) return;
-      finishRuleEditing();
-      if (rules.rows.size() < 32) {
-        ProxyImport.Rule rule = switch (selected) {
-          case 1 -> new ProxyImport.Rule(ProxyImport.Field.RESPONSE_STATUS, "", MatchCondition.Operator.REGEX, "^2\\d\\d$", false);
-          case 2 -> new ProxyImport.Rule(ProxyImport.Field.CONTENT_TYPE, "", MatchCondition.Operator.REGEX, "(?i)application/(?:[a-z0-9.+-]+\\+)?json", false);
-          default -> new ProxyImport.Rule(ProxyImport.Field.RESPONSE_BODY, "", MatchCondition.Operator.EXISTS, "", false);
-        };
-        rules.rows.add(new RuleRow(rule));
-        rules.fireTableDataChanged();
-        invalidatePreview();
-      }
-      presets.setSelectedIndex(0);
-    });
-    JPanel ruleSection = new JPanel(new BorderLayout(0, 5));
-    ruleSection.add(UiLayout.toolbar(UiLayout.group("Match", combination),
-        UiLayout.group("", add, remove, presets)), BorderLayout.NORTH);
-    JScrollPane ruleScroll = new JScrollPane(rulesTable);
-    ruleScroll.setColumnHeaderView(rulesTable.getTableHeader());
-    ruleScroll.setPreferredSize(new Dimension(800, 140));
-    ruleSection.add(ruleScroll, BorderLayout.CENTER);
-    JLabel help = new JLabel("Name: headers/parameters only. Values are case-sensitive; regex searches (use (?i) for ignore-case). Bodies: first 64 KiB UTF-8.");
-    help.setToolTipText("Response body rules decode gzip/deflate. Unsupported encodings or unavailable data do not match, including NOT rules.");
-    ruleSection.add(help, BorderLayout.SOUTH);
 
     JPanel settings = new JPanel(new BorderLayout(0, 5));
     JLabel source = new JLabel("Source: responses recorded in Proxy history");
     source.setToolTipText("History can include locally generated or modified responses. Select the desired responses with import rules.");
     settings.add(UiLayout.toolbar(UiLayout.group("", source),
         UiLayout.group("", scope)), BorderLayout.NORTH);
-    settings.add(UiLayout.section("Import rules", ruleSection), BorderLayout.CENTER);
+    settings.add(UiLayout.section("Import rules", filters), BorderLayout.CENTER);
     settings.add(UiLayout.toolbar(UiLayout.group("Repeated requests", policy),
         UiLayout.group("", keep)), BorderLayout.SOUTH);
     add(settings, BorderLayout.NORTH);
@@ -166,16 +100,13 @@ final class ProxyImportPanel extends JPanel implements AutoCloseable {
     importButton.addActionListener(e -> startImport());
     applyButton.addActionListener(e -> applyRules());
     cancelButton.addActionListener(e -> cancel());
-    combination.addActionListener(e -> invalidatePreview());
     policy.addActionListener(e -> invalidatePreview());
     keep.addActionListener(e -> invalidatePreview());
     scope.addActionListener(e -> invalidatePreview());
-    options.rules().forEach(rule -> rules.rows.add(new RuleRow(rule)));
-    combination.setSelectedIndex(options.matchAny() ? 1 : 0);
     policy.setSelectedItem(options.policy());
     keep.setSelected(options.keepExisting());
     scope.setSelected(options.inScopeOnly());
-    configuration.addAll(List.of(rulesTable, combination, policy, keep, scope, add, remove, presets));
+    configuration.addAll(List.of(filters, policy, keep, scope));
     loading = false;
   }
 
@@ -189,16 +120,9 @@ final class ProxyImportPanel extends JPanel implements AutoCloseable {
     status.setToolTipText(value);
   }
 
-  private void finishRuleEditing() {
-    if (rulesTable.isEditing() && !rulesTable.getCellEditor().stopCellEditing())
-      throw new IllegalArgumentException("Finish editing the import rule first");
-  }
-
   private ProxyImport.Options options() {
-    finishRuleEditing();
-    return new ProxyImport.Options(rules.rows.stream().map(RuleRow::rule).toList(),
-        combination.getSelectedIndex() == 1, (ProxyImport.Policy) policy.getSelectedItem(),
-        keep.isSelected(), scope.isSelected());
+    return new ProxyImport.Options(filters.rules(), filters.matchAny(), (ProxyImport.Policy) policy.getSelectedItem(),
+        keep.isSelected(), scope.isSelected(), filters.staticAssets(), filters.includeHtml());
   }
 
   private void invalidatePreview() {
@@ -313,7 +237,7 @@ final class ProxyImportPanel extends JPanel implements AutoCloseable {
   private void startImport() {
     if (closed || task != Task.NONE) return;
     try {
-      finishRuleEditing();
+      filters.finishRuleEditing();
       if (previewTable.isEditing()) previewTable.getCellEditor().stopCellEditing();
     } catch (RuntimeException invalid) { setStatus(invalid.getMessage()); return; }
     if (!previewValid || current == null || selectedCandidates().isEmpty()) return;
@@ -417,50 +341,6 @@ final class ProxyImportPanel extends JPanel implements AutoCloseable {
     importButton.setEnabled(false);
     applyButton.setEnabled(false);
     cancelButton.setEnabled(false);
-  }
-
-  private static final class RuleRow {
-    boolean not;
-    ProxyImport.Field field;
-    String name, value;
-    MatchCondition.Operator operator;
-    RuleRow(ProxyImport.Rule rule) {
-      not = rule.negate(); field = rule.field(); name = rule.name(); operator = rule.operator(); value = rule.value();
-    }
-    ProxyImport.Rule rule() { return new ProxyImport.Rule(field, name, operator, value, not); }
-  }
-
-  private final class RulesModel extends AbstractTableModel {
-    final List<RuleRow> rows = new ArrayList<>();
-    final String[] columns = {"NOT", "Field", "Name", "Operator", "Value"};
-    @Override public int getRowCount() { return rows.size(); }
-    @Override public int getColumnCount() { return columns.length; }
-    @Override public String getColumnName(int column) { return columns[column]; }
-    @Override public Class<?> getColumnClass(int column) { return column == 0 ? Boolean.class : Object.class; }
-    @Override public boolean isCellEditable(int row, int column) {
-      return column == 2 ? rows.get(row).field.named()
-          : column != 4 || rows.get(row).operator != MatchCondition.Operator.EXISTS;
-    }
-    @Override public Object getValueAt(int row, int column) {
-      RuleRow value = rows.get(row);
-      return switch (column) {
-        case 0 -> value.not; case 1 -> value.field; case 2 -> value.field.named() ? value.name : "";
-        case 3 -> value.operator; default -> value.operator == MatchCondition.Operator.EXISTS ? "" : value.value;
-      };
-    }
-    @Override public void setValueAt(Object value, int row, int column) {
-      RuleRow item = rows.get(row);
-      switch (column) {
-        case 0 -> item.not = Boolean.TRUE.equals(value);
-        case 1 -> item.field = (ProxyImport.Field) value;
-        case 2 -> item.name = Objects.toString(value, "");
-        case 3 -> item.operator = (MatchCondition.Operator) value;
-        case 4 -> item.value = Objects.toString(value, "");
-        default -> throw new IllegalArgumentException();
-      }
-      fireTableRowsUpdated(row, row);
-      invalidatePreview();
-    }
   }
 
   private final class PreviewModel extends AbstractTableModel {

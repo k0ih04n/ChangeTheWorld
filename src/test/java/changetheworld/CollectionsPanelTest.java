@@ -30,6 +30,13 @@ class CollectionsPanelTest {
               java.util.stream.IntStream.range(0, panel.table.getColumnCount())
                   .mapToObj(panel.table::getColumnName).toList());
           assertTrue(panel.modes.get(Replay.Mode.OFF).isSelected());
+          assertFalse(panel.record.isEnabled());
+          panel.modes.get(Replay.Mode.HYBRID).doClick();
+          assertTrue(panel.record.isEnabled());
+          var hybrid = panel.modes.get(Replay.Mode.HYBRID);
+          assertSame(hybrid.getParent(), panel.record.getParent());
+          assertEquals(hybrid.getParent().getComponentZOrder(hybrid) + 1,
+              panel.record.getParent().getComponentZOrder(panel.record));
           assertTrue(panel.goOffline.isVisible());
           assertFalse(panel.backOnline.isVisible());
           assertEquals("Default ▾", panel.collection.getText());
@@ -42,6 +49,7 @@ class CollectionsPanelTest {
           }
 
           panel.modes.get(Replay.Mode.STRICT).doClick();
+          assertFalse(panel.record.isEnabled());
           assertFalse(panel.goOffline.isVisible());
           assertTrue(panel.backOnline.isVisible());
 

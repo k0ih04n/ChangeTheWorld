@@ -13,6 +13,8 @@ final class PendingOverrides {
       Rule.Request mockRequest,
       Router.Applied route,
       byte[] recordBody,
+      Replayer.Capture capture,
+      HttpRequest recordingInput,
       HttpRequest transformInput,
       long expires,
       long weight) {}
@@ -65,6 +67,12 @@ final class PendingOverrides {
 
   synchronized boolean put(int id, Rule rule, Rule.Request request, Rule.Request mockRequest,
       Router.Applied route, byte[] recordBody, HttpRequest transformInput) {
+    return put(id, rule, request, mockRequest, route, recordBody, transformInput, null, null);
+  }
+
+  synchronized boolean put(int id, Rule rule, Rule.Request request, Rule.Request mockRequest,
+      Router.Applied route, byte[] recordBody, HttpRequest transformInput,
+      Replayer.Capture capture, HttpRequest recordingInput) {
     expire();
     long weight =
         1024L
@@ -78,10 +86,13 @@ final class PendingOverrides {
                     + request.path().length()
                     + (mockRequest == request ? 0 : mockRequest.path().length()))
             + (recordBody == null ? 0 : recordBody.length)
+            + (recordingInput == null || recordingInput == transformInput ? 0
+                : (long) recordingInput.bodyOffset() + recordingInput.body().length())
             + (transformInput == null ? 0 : (long) transformInput.bodyOffset() + transformInput.body().length());
     if (entries.containsKey(id) || entries.size() >= capacity || used + weight > budget)
       return false;
-    entries.put(id, new Decision(rule, request, mockRequest, route, recordBody, transformInput, clock.getAsLong() + ttl, weight));
+    entries.put(id, new Decision(rule, request, mockRequest, route, recordBody, capture,
+        recordingInput, transformInput, clock.getAsLong() + ttl, weight));
     used += weight;
     return true;
   }

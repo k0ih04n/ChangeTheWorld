@@ -88,8 +88,37 @@ class ReplayerTest {
     assertTrue(replayer.missing().getFirst().url().endsWith("?[redacted]"));
 
     use(Replay.Mode.HYBRID);
-    assertEquals(new Replayer.Fetch(true),
+    var fetch = assertInstanceOf(Replayer.Fetch.class,
         replayer.decide(get("/missing"), ToolType.PROXY, () -> new byte[0]));
+    assertTrue(fetch.record());
+    assertFalse(fetch.capture().filter().restricted());
+  }
+
+  @Test
+  void hybridNewHostsRequireAnExplicitFilterAndKeepTheOriginalCollection() {
+    var request = new Rule.Request("https", "cdn.test", 443, "GET", "/styles?v=1");
+    use(Replay.Mode.HYBRID);
+    assertNull(replayer.decide(request, ToolType.PROXY, () -> new byte[0]));
+    assertThrows(IllegalArgumentException.class,
+        () -> new RecordingFilter(List.of(), false, false, false, true));
+    var filter = new RecordingFilter(List.of(), false, true, false, true);
+    store.setRecordingFilter("shop", filter);
+    replayer.reindex();
+    var fetch = assertInstanceOf(Replayer.Fetch.class,
+        replayer.decide(request, ToolType.PROXY, () -> new byte[0]));
+    assertTrue(fetch.record());
+    assertNull(replayer.decide(request, ToolType.REPEATER, () -> new byte[0]));
+
+    store.rename("shop", "renamed");
+    assertEquals(filter, store.recordingFilter("renamed"));
+    store.create("other");
+    replayer.update(replayer.config().with(Replay.Mode.HYBRID, "other", null, true, null));
+    replayer.record(request, new byte[0],
+        "HTTP/1.1 200 OK\r\nContent-Type: text/css\r\n\r\nbody{}".getBytes(StandardCharsets.UTF_8),
+        new Diagnostics(mock(burp.api.montoya.logging.Logging.class)), fetch.capture());
+    queued.forEach(Runnable::run);
+    assertEquals(1, store.count("renamed"));
+    assertEquals(0, store.count("other"));
   }
 
   @Test

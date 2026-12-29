@@ -122,6 +122,37 @@ final class ReplayStore {
     return names;
   }
 
+  synchronized RecordingFilter recordingFilter(String name) {
+    Coll collection = collections.get(name);
+    return collection == null ? RecordingFilter.defaults()
+        : RecordingFilter.fromJson(collection.obj().getString("hybridRecordingFilter"));
+  }
+
+  synchronized void setRecordingFilter(String name, RecordingFilter filter) {
+    if (filter.equals(RecordingFilter.defaults())) {
+      Coll collection = collections.get(name);
+      if (collection != null) collection.obj().deleteString("hybridRecordingFilter");
+      return;
+    }
+    createIfAbsent(name);
+    get(name).obj().setString("hybridRecordingFilter", filter.toJson());
+  }
+
+  synchronized String recordingId(String name) {
+    Coll collection = collections.get(name);
+    return collection == null ? null : collection.key();
+  }
+
+  synchronized boolean addRecording(String collectionId, Replay.Draft draft) {
+    for (var entry : collections.entrySet()) {
+      if (entry.getValue().key().equals(collectionId)) {
+        add(entry.getKey(), draft);
+        return true;
+      }
+    }
+    return false;
+  }
+
   /** Check-and-create under one lock: recording and imports may both create the same name. */
   synchronized void createIfAbsent(String name) {
     if (!collections.containsKey(name == null ? "" : name.trim())) create(name);
@@ -277,6 +308,17 @@ final class ReplayStore {
       throw new IllegalArgumentException("Response does not match its SHA-256");
     return insert(c, exchange(UUID.randomUUID().toString(), m.method(), m.scheme(), m.host(),
         m.port(), m.path(), m.requestBodyHash(), raw, m.recordedAt(), m.source()));
+  }
+
+  /** Checks the loaded revision and takes a snapshot before storing an inline edit. */
+  synchronized Replay.Exchange saveEditedResponse(String collection, Replay.Exchange expected,
+      byte[] raw) {
+    Replay.Exchange current = get(collection).exchanges.get(expected.id());
+    if (current == null || !current.responseHash().equals(expected.responseHash()))
+      throw new IllegalStateException("The recording changed. Cancel and reopen it before saving.");
+    if (current.responseHash().equals(sha256(raw))) return current;
+    snapshot(collection, "Before response edit", true);
+    return replaceResponse(collection, current.id(), raw);
   }
 
   /** Swaps the stored response of one recording (same id and request), marked "edited". */
